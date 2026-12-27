@@ -1,9 +1,12 @@
-# Fire watch experiment: GOES, HLS, Sentinel-1 and embeddings
+# Fire watch experiment: GOES, HLS and Sentinel-1
 
 Can public satellite data, read live in a web page with no server, show where fire weather, fuel and active fires line up?
-This repository holds the tests behind that idea. The map itself is not built yet.
+**The map: https://kentstephen.github.io/noaa-goes-hls-sentinel1-fire-watch-experiment/**
 
-The layers:
+This repository holds the map and the tests behind it. The map uses fire weather, active fires, gridMET dryness and a satellite
+picture of the ground. Fuel from embeddings, HLS and Sentinel-1 are in the tests only: they added little there.
+
+The layers tested:
 
 - **Fosberg fire weather** from NOAA's HRRR forecast, 3 km (dynamical.org Icechunk)
 - **Active fires** from GOES-18 (NOAA's fire product, a scan every 5 minutes)
