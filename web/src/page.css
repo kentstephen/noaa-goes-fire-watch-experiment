@@ -80,4 +80,20 @@ input[type=date]:hover { border-color: rgba(255, 255, 255, .3); }
 body.close .far, body.close #time { display: none; }
 body.close #credit { bottom: 8px; }
 .asof { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
-@media (max-width: 660px) { .tools, #main .sign, #main .line { display: none; } #right { top: auto; bottom: 88px; } #credit { font-size: 10px; } }
+#more { flex: none; font-size: 12.5px; white-space: nowrap; }
+.hrs { font-style: normal; }
+/* a phone: the card lies along the bottom, short, with the fire above it */
+@media (max-width: 660px) {
+  #full, #home kbd, #main .sign, #main .line, #one .sign, #one .than { display: none; }
+  .tools { position: fixed; right: 12px; top: 12px; }
+  #right { left: 8px; right: 8px; top: auto; bottom: 58px; }
+  body.close #right { bottom: 46px; }
+  #one { width: auto; align-self: stretch; padding: 10px 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+  #one > :first-child, #one > :nth-child(2), #one .note { grid-column: 1 / -1; }
+  #one .ask b { font-size: 16px; }
+  #one .note { font-size: 10.5px; }
+  #time { gap: 9px; padding-right: 12px; }
+  .clock { width: 106px; }
+  #more { padding: 0 7px; font-size: 11.5px; }
+  #credit { font-size: 9.5px; line-height: 12px; white-space: normal; }
+}

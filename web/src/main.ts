@@ -12,14 +12,16 @@ import { cell, type WxAnswer, type WxAsk } from "./wx.worker";
 import WxWorker from "./wx.worker.ts?worker";
 
 maplibregl.setWorkerUrl(mlWorker);
-const HOUR = 3_600_000, N = 25, CLOSE = 7.5;
+const HOUR = 3_600_000, CLOSE = 7.5;
+/** Hours on the clock, both ends counted: 24 hours, or 48 once the next day is added. */
+let N = 25;
 /** Milliseconds an hour: quicker over the country, slower beside a fire. */
 const PACE = [300, 600] as const;
 const $ = <T extends HTMLElement = HTMLElement>(q: string) => document.querySelector<T>(q)!;
 const icon = (d: string) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const PLAY = icon('<path d="M7 5l12 7-12 7z" fill="currentColor"/>'), PAUSE = icon('<path d="M8 5v14M16 5v14"/>');
 
-/** A day to show: 24 hours from t0, opening on hour `at`. Today runs from 12 hours ago to 12 hours ahead. */
+/** A day to show: 24 hours from t0 (48 with the next day added), opening on hour `at`. Today runs from 12 hours ago to 12 hours ahead. */
 type Day = { t0: number; at: number };
 const PAST: (Day & { name: string; place: [number, number]; zoom: number })[] = [
   { name: "Park Fire", t0: Date.UTC(2024, 6, 24, 18), at: 3, place: [-121.75, 39.98], zoom: 9 },
@@ -44,14 +46,15 @@ document.body.insertAdjacentHTML("beforeend", `
       <div class="ask"><span>What is it doing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
       <div class="ask"><span>How dry is it there?</span><b class="dry"></b><small class="than"></small></div>
-      <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>Everywhere GOES has seen it burn in these 24 hours</span></div>
+      <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>Everywhere GOES has seen it burn in these <i class="hrs">24</i> hours</span></div>
       <p class="note">GOES pixels are 2 km wide or more, so this edge is rough. Not for emergency decisions.</p>
     </section>
   </div>
   <section id="time" class="card glass">
     <button id="play" class="btn glass" title="Play (Space)" aria-label="Play">${PLAY}</button>
     <div class="clock"><b></b><span></span></div>
-    <div class="rail"><input class="slide" type="range" min="0" max="${N - 1}" step="0.05" aria-label="Time, over 24 hours"><em>now</em></div>
+    <div class="rail"><input class="slide" type="range" min="0" max="${N - 1}" step="0.05" aria-label="Time"><em>now</em></div>
+    <button id="more" class="btn glass" title="Add the next 24 hours">+24 hours</button>
   </section>
   <div id="credit"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; &copy; CARTO &copy; OpenStreetMap contributors</div>`);
 $("#main .key i").style.background = `linear-gradient(90deg, #1b0c4100, ${RAMP.slice(1).join(", ")})`;
@@ -103,10 +106,21 @@ const seen = () => (near() ? end : live && time() > end - HOUR ? end : Math.min(
 const upTo = () => (live && seen() === end ? clockText(end, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : clockText(Math.round(seen() / HOUR) * HOUR));
 const near = () => map.getZoom() >= CLOSE - 0.25;
 
-async function fill(n: number) {
-  const todo = [...new Set([day.at, latest(), ...Array.from({ length: N }, (_, i) => (day.at + i) % N)])];
+/** What is still read up close: the latest hour, for its wind, and the next few on the clock, so it starts at once on the way out. */
+const soonest = (k: number) => k === latest() || (k >= pos - 1 && k <= pos + 7);
+/** Loads waiting for the map to go back out. */
+let waits: (() => void)[] = [];
+/** The hours to read, in order. On a phone every second one; the clock glides across the gaps. */
+function wanted(hours: number[]) {
+  const all = [...new Set(hours)].filter((k) => !frames[k]), keep = (k: number) => !lift() || (k - day.at) % 2 === 0 || k === 0 || k === N - 1 || k === latest();
+  for (const k of all) if (!keep(k)) missing.add(k);
+  return all.filter(keep);
+}
+async function fill(n: number, todo: number[]) {
   await Promise.all(wxs.map(async (w) => {
     for (let k = todo.shift(); k !== undefined && n === turn; k = todo.shift()) {
+      while (n === turn && near() && !soonest(k)) await new Promise<void>((ok) => waits.push(ok));
+      if (n !== turn) return;
       const a = await weather(w, time(k));
       if (n !== turn) return;
       if ("error" in a) missing.add(k), say("wx", `Some fire weather did not load: ${a.error}.`);
@@ -118,7 +132,7 @@ async function fill(n: number) {
 }
 function progress() {
   const done = frames.filter(Boolean).length + missing.size;
-  $(".load").classList.toggle("on", done < N);
+  $(".load").classList.toggle("on", done < N && !near());
   $(".load i").style.width = `${(100 * (done + 0.4)) / N}%`;
 }
 /** Every hour for the country; every half hour from the satellite in charge of the place looked at up close. */
@@ -130,8 +144,8 @@ function scans() {
   void get(1, 60);
 }
 
-/** The last hour that is not a forecast of what is still to come. */
-const latest = () => (live ? day.at : N - 1);
+/** The last hour that is not still to come. */
+const latest = () => Math.min(N - 1, Math.max(0, Math.floor((end - day.t0) / HOUR)));
 /** Loaded steps on both sides of an hour. */
 function sides(pos: number): [Frame, Frame, number] | null {
   let a = Math.min(N - 1, Math.floor(pos + 1e-6)), b = Math.min(N - 1, a + 1);
@@ -160,7 +174,7 @@ async function show() {
  * after; up close it is one still outline of everywhere it has burned, and the card says the rest.
  */
 function drawFires() {
-  const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon}`;
+  const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon} ${N}`;
   if (key !== drawn) {
     drawn = key;
     const set = (id: string, features: object[]) => (map.getSource(id) as maplibregl.GeoJSONSource).setData({ type: "FeatureCollection", features } as never);
@@ -172,7 +186,7 @@ function drawFires() {
       set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(new Set(circles.flatMap((x) => [...x.px]))) } }]);
     }
     const n = now.filter((s) => s.burning).length, read = watch.scans[0].length + watch.scans[1].length;
-    $(".fires").innerHTML = !read ? "Reading GOES" : circles.length ? `<b>${n}</b> burning at ${upTo()}, of <b>${circles.length}</b> GOES flagged as fire ${live ? "since " + clockText(watch.from) : "in these 24 hours"}` : "GOES sees no fires in these hours";
+    $(".fires").innerHTML = !read ? "Reading GOES" : circles.length ? `<b>${n}</b> burning at ${upTo()}, of <b>${circles.length}</b> GOES flagged as fire ${live ? "since " + clockText(watch.from) : `in these ${N - 1} hours`}` : "GOES sees no fires in these hours";
   }
   tell(t, f);
   showGround();
@@ -190,10 +204,12 @@ const WAYS = ["north", "northeast", "east", "southeast", "south", "southwest", "
 const way = (x: number, y: number) => WAYS[Math.round((Math.atan2(x, y) * 4) / Math.PI + 8) % 8]!;
 /** The fire clicked, by one of its pixels, since fires are regrouped as scans come in. */
 let chosen: number | null = null;
+/** How far above the middle the open part of the map is: on a phone the card lies along the bottom. */
+const lift = () => (innerWidth <= 660 ? 110 : 0);
 /** The fire the card is about: the one clicked while it is in view, else the one nearest the middle. */
 function pick() {
   if (!near()) return undefined;
-  const c = map.getCenter(), b = map.getBounds(), far = (f: Fire) => Math.hypot((f.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180), f.lat - c.lat);
+  const c = map.unproject([innerWidth / 2, innerHeight / 2 - lift()]), b = map.getBounds(), far = (f: Fire) => Math.hypot((f.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180), f.lat - c.lat);
   const all = together().filter((f) => b.contains([f.lon, f.lat]));
   return all.find((f) => chosen !== null && f.px.has(chosen)) ?? all.sort((p, q) => far(p) - far(q))[0];
 }
@@ -231,11 +247,13 @@ function showGround() {
 /** How dry the fire's place was on the day before the 24 hours, so nothing from the fire is in it. Asked once a fire has stayed on the card a moment. */
 let dryFor = "", dryWait = 0;
 function tellDry(f: Fire) {
-  const key = `${turn} ${f.lon.toFixed(1)} ${f.lat.toFixed(1)}`, put = (a: string, b = "") => (($(".dry").textContent = a), ($(".than").textContent = b));
+  const key = `${turn} ${f.lon.toFixed(2)} ${f.lat.toFixed(2)}`, put = (a: string, b = "") => (($(".dry").textContent = a), ($(".than").textContent = b));
   if (key === dryFor) return;
-  dryFor = key;
   clearTimeout(dryWait);
   put("Reading the record");
+  // the middle of the fire shifts while scans come in
+  if (watch.waiting(f.lon)) return void (dryFor = "");
+  dryFor = key;
   dryWait = window.setTimeout(() => dryness(f.lon, f.lat, day.t0).then((d) => {
     if (key !== dryFor) return;
     if (!d) return put("No record here", "It covers land in the lower 48 states");
@@ -310,6 +328,7 @@ function play(on: boolean) {
 
 function go(d: Day, now = false) {
   turn++;
+  N = 25;
   watch.stop();
   frames.forEach((f) => f && art.drop(f.tex));
   missing.clear();
@@ -322,12 +341,34 @@ function go(d: Day, now = false) {
   $<HTMLInputElement>("input[type=date]").value = new Date(time()).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
   document.querySelectorAll<HTMLElement>("[data-past]").forEach((b) => b.setAttribute("aria-pressed", String(!now && PAST[+b.dataset.past!]!.t0 === d.t0)));
   $("[data-now]").setAttribute("aria-pressed", String(now));
-  $(".rail em").hidden = !now;
+  span();
+  const hours = wanted([d.at, latest(), ...Array.from({ length: N }, (_, i) => (d.at + i) % N)]);
+  waits.splice(0).forEach((ok) => ok());
   progress();
-  void fill(turn);
+  void fill(turn, hours);
   scans();
   void show();
   play(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+/** Fits the bar and the words to the hours shown. */
+function span() {
+  $<HTMLInputElement>(".slide").max = String(N - 1);
+  $(".hrs").textContent = String(N - 1);
+  $("#more").hidden = N > 25;
+  $(".rail em").hidden = !live;
+  $(".rail em").style.left = `calc(7px + (100% - 14px) * ${day.at / (N - 1)})`;
+}
+/** Adds the next 24 hours: more forecast for today, the day after for a past one. Only the added hours are read. */
+function more() {
+  if (N > 25) return;
+  N = 49;
+  frames.push(...Array(24).fill(null));
+  if (!live) (end = Math.min(Date.now(), day.t0 + (N - 1) * HOUR)), watch.extend(end), scans();
+  span();
+  const hours = wanted([latest(), ...Array.from({ length: 24 }, (_, i) => 25 + i)]);
+  progress();
+  void fill(turn, hours);
+  start();
 }
 let soon = 0;
 const drawFiresSoon = () => {
@@ -341,7 +382,7 @@ map.on("click", (e) => {
   if (!f) return;
   chosen = f.px.values().next().value!;
   if (near()) drawFires();
-  else map.flyTo({ center: [f.lon, f.lat], zoom: 9.6, duration: 2200 });
+  else map.flyTo({ center: [f.lon, f.lat], zoom: 9.6, offset: [0, -lift()], duration: 2200 });
 });
 /** Whether a place is in a four-sided pixel. */
 const inside = (q: [number, number][], x: number, y: number) => {
@@ -359,14 +400,18 @@ const home = () => {
   if (!near()) start();
 };
 // crossing between far and close shows at once, not when the flight ends
-map.on("zoom", () => near() !== close && drawFiresSoon());
+map.on("zoom", () => {
+  if (near() !== close) drawFiresSoon(), progress();
+  if (!near()) waits.splice(0).forEach((ok) => ok());
+});
 $("#full").onclick = full;
 $("#home").onclick = home;
 $("#play").onclick = () => play(!playing);
+$("#more").onclick = more;
 $("[data-now]").onclick = () => (home(), today());
 for (const b of document.querySelectorAll<HTMLElement>("[data-past]")) b.onclick = () => {
   const p = PAST[+b.dataset.past!]!;
-  map.flyTo({ center: p.place, zoom: p.zoom, duration: 2400 });
+  map.flyTo({ center: p.place, zoom: p.zoom - (lift() ? 0.4 : 0), offset: [0, -lift()], duration: 2400 });
   go(p);
 };
 $<HTMLInputElement>(".slide").oninput = (e) => {

@@ -62,12 +62,32 @@ export class Watch {
   private lists: (Promise<{ t: number; url: string }[]> | undefined)[] = [];
   private asked = new Set<string>();
   private stopped = false;
-  constructor(readonly from: number, readonly to: number, private readonly changed: () => void) {}
+  /** Loads under way, by satellite. */
+  private busy = [0, 0];
+  constructor(readonly from: number, private to: number, private readonly changed: () => void) {}
   stop() {
     this.stopped = true;
   }
+  /** Whether scans are still coming in from the satellite in charge of a place. */
+  waiting(lon: number) {
+    return this.busy[+(lon > SPLIT)]! > 0;
+  }
+  /** Moves the end later; what is loaded stays. */
+  extend(to: number) {
+    this.to = to;
+    this.lists = [];
+  }
   /** Scans every so many minutes, the ones nearest `first` before the others. */
   async load(sat: number, every: number, first: number) {
+    this.busy[sat]!++;
+    try {
+      await this.pull(sat, every, first);
+    } finally {
+      this.busy[sat]!--;
+      if (!this.stopped) this.changed();
+    }
+  }
+  private async pull(sat: number, every: number, first: number) {
     const all = await (this.lists[sat] ??= list(sat, this.from, this.to)), slots = new Map<number, { t: number; url: string }>();
     for (const k of all) {
       const s = Math.floor((this.to - k.t) / (every * MIN));

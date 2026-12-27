@@ -76,9 +76,11 @@ Fire records are from NIFC's WFIGS services.
   satellite. In the Idaho tests fires came at somewhat drier than normal times (0.63 on 50 fires, 0.55 on 116; 0.5 = chance).
 - **The ground** shows up close, in place of fire weather: Earth Genome's cloud-free Sentinel-2 mosaic (CC BY 4.0) of the year
   before, so a burn on the map is not already in the picture. The open years are 2022 to 2025.
-- The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023. It runs only far out.
+- The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023. It
+  runs only far out. A button adds the next 24 hours.
 
 GOES pixels are 2 km wide or more, so an outline is rough, and the wind is a forecast that does not know about canyons or
-the fire's own wind. Not for emergency decisions. One day loads about 190 MB of weather and 10 to 30 MB of GOES scans.
+the fire's own wind. Not for emergency decisions. A day of the country loads about
+190 MB of weather (half that on a phone, and about a quarter if the map opens on a fire) and 10 to 30 MB of GOES scans.
 
     cd web && npm install && npm run dev
