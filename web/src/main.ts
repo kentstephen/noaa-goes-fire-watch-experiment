@@ -32,7 +32,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <h1>Fire watch</h1>
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
-    <div class="key far"><span>Fire weather</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
+    <div class="key far"><span>Fire weather forecast</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
     <div class="sign far"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter. Faint is not burning at this hour</span></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
@@ -201,16 +201,18 @@ function pick() {
 let photo: Promise<ReturnType<typeof import("./ground").ground>> | null = null;
 let shownYear: number | null = null;
 const names = new Map<string, unknown>();
-/** The clock plays only far out. Up close it stops where it is, and goes on from there on the way back. */
-let close = false, resume = false;
+/** The clock plays only far out: it stops on the way in, and starts again on the way out. */
+let close = false, started = 0;
 function rest() {
   if (near() === close) return;
   close = !close;
-  if (close) {
-    const go = playing || resume;
-    play(false);
-    resume = go;
-  } else if (resume) play(true);
+  if (close) play(false);
+  else start();
+}
+/** Starts the clock by itself, and notes when, so a Space pressed at that same moment does not stop it. */
+function start() {
+  if (!playing) started = performance.now();
+  play(true);
 }
 function showGround() {
   rest();
@@ -289,12 +291,11 @@ function tick(now: number) {
     if ((hold += dt) > 900) (hold = 0), (pos = 0), void show();
     else return;
   } else if ((frames[k] || missing.has(k)) && (frames[k + 1] || missing.has(k + 1))) pos = Math.min(N - 1, pos + dt / PACE[near() ? 1 : 0]);
-  else return;
+  else return void ($(".clock span").textContent = "Loading the next hour");
   void show();
 }
 function play(on: boolean) {
-  resume = on && near();
-  if (resume) return;
+  if (on && near()) return;
   if (on && !playing) {
     hold = 0;
     if (pos >= N - 1) pos = 0;
@@ -353,7 +354,12 @@ map.on("moveend", () => {
   drawFiresSoon();
 });
 const full = () => (document.fullscreenElement ? void document.exitFullscreen() : void document.documentElement.requestFullscreen());
-const home = () => map.fitBounds(BOUNDS, { padding: padding(), duration: 1600 });
+const home = () => {
+  map.fitBounds(BOUNDS, { padding: padding(), duration: 1600 });
+  if (!near()) start();
+};
+// crossing between far and close shows at once, not when the flight ends
+map.on("zoom", () => near() !== close && drawFiresSoon());
 $("#full").onclick = full;
 $("#home").onclick = home;
 $("#play").onclick = () => play(!playing);
@@ -384,6 +390,6 @@ for (const type of ["keydown", "keyup"] as const) addEventListener(type, (e) => 
   if (e.key !== " " || (e.target as HTMLElement).matches("input[type=date]")) return;
   e.preventDefault();
   e.stopPropagation();
-  if (type === "keydown" && !e.repeat) play(!playing);
+  if (type === "keydown" && !e.repeat && !(playing && performance.now() - started < 1200)) play(!playing);
 }, { capture: true });
 today();

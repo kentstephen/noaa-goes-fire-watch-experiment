@@ -26,7 +26,7 @@ export const BOX = { w: -134.2, s: 21, e: -60.8, n: 52.7 };
 const two = (x: number) => String(x).padStart(2, "0");
 async function source(run: number, lead: number) {
   const d = new Date(run), u = `${HOST}/hrrr.${d.getUTCFullYear()}${two(d.getUTCMonth() + 1)}${two(d.getUTCDate())}/conus/hrrr.t${two(d.getUTCHours())}z.wrfsfcf${two(lead)}.grib2`;
-  const r = await fetch(`${u}.idx`);
+  const r = await fetch(`${u}.idx`, { signal: AbortSignal.timeout(30_000) });
   return r.ok ? { u, idx: (await r.text()).trim().split("\n").map((l) => l.split(":")) } : null;
 }
 
@@ -50,7 +50,7 @@ async function hour(valid: number) {
     const i = idx.findIndex((l) => l[3] === name && l[4] === level);
     if (i < 0) throw new Error(`HRRR file has no ${name}`);
     const from = Number(idx[i]![1]), next = idx.slice(i + 1).find((l) => Number(l[1]) > from);
-    const r = await fetch(u, { headers: { Range: `bytes=${from}-${next ? Number(next[1]) - 1 : ""}` } });
+    const r = await fetch(u, { headers: { Range: `bytes=${from}-${next ? Number(next[1]) - 1 : ""}` }, signal: AbortSignal.timeout(60_000) });
     if (r.status !== 206) throw new Error(`HRRR answered ${r.status}`);
     return grib(new Uint8Array(await r.arrayBuffer()));
   };
