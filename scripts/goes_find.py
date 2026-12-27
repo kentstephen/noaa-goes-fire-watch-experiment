@@ -11,7 +11,9 @@ events         pixels that touch on the same or the next day are one event; its 
                1 day after; only a fire's first event is kept. An unmatched event within 3 km of a perimeter discovered in
                the 60 days before is part of that fire and is dropped. Writes results/goes_events.csv.
 
-    uv run scripts/goes_find.py detect 2024      then detect 2026, then events
+    uv run scripts/goes_find.py detect 2024      then detect 2026, then events 2024 2026
+2023 and 2025 came through the virtual cube instead (goes_cube.py build, then fires), same scans and same fire classes:
+    uv run scripts/goes_find.py events 2023 2025 check      writes results/goes_events_check.csv
 """
 import io, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -74,7 +76,7 @@ def wf(url, where, geom):
             return out
 
 
-def events():
+def events(years, tag):
     from pyproj import Transformer
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -84,7 +86,7 @@ def events():
     from shapely.ops import transform
     fwd = Transformer.from_crs(4326, 32611, always_xy=True).transform
     base = "https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/"
-    q = "FireDiscoveryDateTime>=DATE '2024-04-01' AND {0}IncidentTypeCategory='WF'"
+    q = f"FireDiscoveryDateTime>=DATE '{years[0]}-04-01' AND {{0}}IncidentTypeCategory='WF'"
     st = pd.DataFrame([f["properties"] for f in wf(base + "WFIGS_Incident_Locations/FeatureServer/0/query", q.format(""), "false")])
     st["t"] = pd.to_datetime(st.FireDiscoveryDateTime, unit="ms", utc=True)
     st["acres"] = st[["FinalAcres", "IncidentSize", "DiscoveryAcres"]].apply(pd.to_numeric, errors="coerce").max(axis=1)
@@ -94,7 +96,7 @@ def events():
     pg = [transform(fwd, shape(f["geometry"])).buffer(0) for f in pf]; tree = STRtree(pg)
     pt = pd.to_datetime([f["properties"]["attr_FireDiscoveryDateTime"] for f in pf], unit="ms", utc=True)
     rows = []
-    for year in (2024, 2026):
+    for year in years:
         d = pd.read_parquet(ROOT / f"data/goes_det_{year}.parquet"); d["t"] = pd.to_datetime(d.t, utc=True)
         b = d.assign(day=(d.t.dt.dayofyear)).groupby(["row", "col", "day"], as_index=False).size()
         pr = cKDTree(b[["row", "col", "day"]].to_numpy(float)).query_pairs(1.01, p=np.inf, output_type="ndarray")
@@ -117,11 +119,11 @@ def events():
             rows.append(r)
     v = pd.DataFrame(rows).sort_values("t0")
     v = v[(v.label != "wildfire") | ~v.duplicated(["fire", "label"])]
-    v.to_csv(ROOT / "results/goes_events.csv", index=False)
+    v.to_csv(ROOT / f"results/goes_events{tag}.csv", index=False)
     print(v.groupby(["year", "label"]).size().unstack()); w = v[v.label == "wildfire"]
     print("sizes", pd.cut(w.acres, [-1, 10, 100, 300, 1000, 5000, 1e7]).value_counts(sort=False, dropna=False).to_dict()); print(w.delay_h.describe().round(1).to_dict())
     u = v[v.label == "unmatched"]; print("unmatched seen in one scan only", round((u.scans == 1).mean(), 2), "at pixels with 3 or more events", round((u.recur >= 3).mean(), 2))
 
 
 if __name__ == "__main__":
-    detect(int(sys.argv[2])) if sys.argv[1] == "detect" else events()
+    detect(int(sys.argv[2])) if sys.argv[1] == "detect" else events([int(a) for a in sys.argv[2:] if a.isdigit()], "_check" if "check" in sys.argv else "")

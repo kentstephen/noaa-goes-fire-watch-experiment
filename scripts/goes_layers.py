@@ -17,6 +17,15 @@ Sentinel-1 is read and reported beside the score, not in it: it added nothing in
 Outcome: final acres. Shown as rank correlation (0 none, 1 perfect) and as how often a fire of 1,000 acres and up scores
 above a smaller one (0.5 = chance).
 
+THE SECOND RULE, fixed after seeing 2024 and 2026 and before reading any fire of 2023 or 2025, which it is checked on once:
+  heat     log10 of GOES fire power in MW on the first scan / 3.5, held to 0 to 1; 0.6 where GOES gives no power
+  weather  fosberg / 70, held to 0 to 1
+  volume   mean vegetation volume on a log scale from 0.02 to 50 m, 0 to 1
+  second   mean of the three. The claim: a fire of 1,000 acres and up scores above a smaller one more often than chance,
+           with an interval that clears 0.5
+  pair     150 MW and up with Fosberg 40 and up: 13 of 19 such fires got big in 2024 and 2026, against 32 of 79 overall
+Add "check" after any step for the 2023 and 2025 fires.
+
     uv run scripts/goes_layers.py wx | fuel | hls | s1 (side by side), then score
 """
 import sys, time
@@ -29,12 +38,13 @@ import pandas as pd
 import backtest as b
 
 R = b.R
+TAG = "_check" if "check" in sys.argv else ""
 KINDS = ["urban", "snow", "farmland", "water", "bare", "grass", "grass_shrub", "shrub", "timber_understory", "timber_litter", "other"]
 CARRY = dict(grass=1.0, grass_shrub=1.0, shrub=0.8, timber_understory=0.6, timber_litter=0.4, other=0.6)
 
 
 def load():
-    d = pd.read_csv(R / "goes_events.csv"); d = d[d.label != "part of a known fire"].copy()
+    d = pd.read_csv(R / f"goes_events{TAG}.csv"); d = d[d.label != "part of a known fire"].copy()
     d["t0"] = pd.to_datetime(d.t0, utc=True); d["day"] = d.t0.dt.tz_convert(b.TZ).dt.strftime("%Y-%m-%d")
     return d
 
@@ -58,7 +68,7 @@ def wx(d):
         q = ds.sel(init_time=i).isel(y=y, x=x, lead_time=slice(l0, l0 + 25))
         v = [q[k].values for k in ("temperature_2m", "relative_humidity_2m", "wind_u_10m", "wind_v_10m")]
         return dict(id=p.id, fosberg=round(float(np.max(b.ffwi(v[0], v[1], np.hypot(v[2], v[3])))), 2))
-    with ThreadPoolExecutor(12) as ex:
+    with ThreadPoolExecutor(24) as ex:
         return pd.DataFrame(ex.map(one, d.itertuples()))
 
 
@@ -80,7 +90,7 @@ def layer(what):
         with ThreadPoolExecutor(n) as ex:
             r = list(ex.map(go, d.itertuples()))
         bad = sum(x is None for x in r); o = pd.DataFrame([x for x in r if x])
-    o.to_csv(R / f"goes_{what}.csv", index=False)
+    o.to_csv(R / f"goes_{what}{TAG}.csv", index=False)
     print(f"{what}: {len(o)} places, {bad} failed, {time.time() - t:.0f} s")
 
 
@@ -88,7 +98,7 @@ def score():
     from scipy.stats import rankdata, spearmanr
     d = load()
     for k in ("wx", "fuel", "hls", "s1"):
-        d = d.merge(pd.read_csv(R / f"goes_{k}.csv"), on="id", how="left")
+        d = d.merge(pd.read_csv(R / f"goes_{k}{TAG}.csv"), on="id", how="left")
     d["carry"] = sum(d[f"k_{k}"] * w for k, w in CARRY.items())
     burn = d[[f"k_{k}" for k in CARRY]].sum(axis=1)
     d["burnable"] = burn
@@ -96,10 +106,12 @@ def score():
     d["dry"] = ((0.3 - d.ndmi) / 0.5).clip(0, 1)
     d["s1_drying"] = d.vv_before - d.vv
     d["step1"] = d.fosberg; d["step2"] = d.fosberg * d.carry; d["step3"] = d.step2 * (1 + d.slow * (d.dry.fillna(0.5) - 0.5))
+    heat = (np.log10(d.first_power.clip(lower=1)) / 3.5).clip(0, 1).fillna(0.6)
+    d["second"] = (heat + (d.fosberg / 70).clip(0, 1) + (np.log(d.vol.clip(0.02, 50) / 0.02) / np.log(2500))) / 3
     d["timber"] = d.k_timber_understory + d.k_timber_litter
     ks = [f"k_{k}" for k in CARRY]
     d["main"] = d[ks].idxmax(axis=1).str[2:].where(burn >= 0.5, "not burnable")
-    d.to_csv(R / "goes_scored.csv", index=False, float_format="%.4f")
+    d.to_csv(R / f"goes_scored{TAG}.csv", index=False, float_format="%.4f")
     rng = np.random.default_rng(0); w = d[(d.label == "wildfire") & (d.acres > 0)]
 
     def auc(s, y):
@@ -112,13 +124,15 @@ def score():
 
     def table(w, title):
         print(f"\n{title}: {len(w)} fires, {int((w.acres >= 1000).sum())} of 1,000 acres and up")
-        for c in ("step1", "step2", "step3", "carry", "burnable", "vol", "timber", "k_grass", "dry", "s1_drying", "first_power"):
+        for c in ("second", "step1", "step2", "step3", "carry", "burnable", "vol", "timber", "k_grass", "dry", "s1_drying", "first_power"):
             q = w.dropna(subset=[c]); s, a = q[c].to_numpy(), q.acres.to_numpy()
             print(f"  {c:12} with size {ci(lambda i: spearmanr(s[i], a[i]).statistic, len(q)):22} big over small {ci(lambda i: auc(s[i], a[i] >= 1000), len(q))}  n {len(q)}")
     table(w, "All recorded wildfires")
     s, a = w[["step1", "step2", "step3"]].to_numpy(), np.log(w.acres.to_numpy())
     for i, n in ((1, "fuel type adds"), (2, "HLS adds")):
         print(f"  {n} {ci(lambda k: spearmanr(s[k, i], a[k]).statistic - spearmanr(s[k, i - 1], a[k]).statistic, len(w))}")
+    pair = (w.first_power >= 150) & (w.fosberg >= 40); big = w.acres >= 1000
+    print(f"  pair: {int(big[pair].sum())} of {int(pair.sum())} got big, against {int(big[~pair].sum())} of {int((~pair).sum())} of the rest")
     print("\nby main fuel"); print(w.groupby("main").acres.agg(fires="size", median="median", past_1000=lambda x: (x >= 1000).mean()).round(2).to_string())
     for m in ("grass", "grass_shrub"):
         table(w[w.main == m], m)
