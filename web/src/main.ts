@@ -20,9 +20,9 @@ const PLAY = icon('<path d="M7 5l12 7-12 7z" fill="currentColor"/>'), PAUSE = ic
 
 /** A day to show: 24 hours from t0 in steps of 3, opening on step `at`. Today runs from 12 hours ago to 12 hours ahead. */
 type Day = { t0: number; at: number };
-const PAST: (Day & { name: string })[] = [
-  { name: "Park Fire", t0: Date.UTC(2024, 6, 24, 18), at: 1 },
-  { name: "Los Angeles", t0: Date.UTC(2025, 0, 7, 15), at: 1 },
+const PAST: (Day & { name: string; place: [number, number]; zoom: number })[] = [
+  { name: "Park Fire", t0: Date.UTC(2024, 6, 24, 18), at: 1, place: [-121.75, 39.98], zoom: 9 },
+  { name: "Los Angeles", t0: Date.UTC(2025, 0, 7, 15), at: 1, place: [-118.35, 34.13], zoom: 9.2 },
 ];
 
 document.body.insertAdjacentHTML("beforeend", `
@@ -32,15 +32,15 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
     <div class="key"><span>Fire weather</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
-    <div class="sign"><svg width="58" height="20" aria-hidden="true"><path d="M3 6h32M14 13h40" stroke="#ecf1f6" stroke-width="1.3" opacity=".75" stroke-linecap="round"/></svg><span>Wind. Faster lines, stronger wind</span></div>
-    <div class="sign"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger circle, hotter fire</span></div>
+    <div class="sign"><svg width="58" height="20" aria-hidden="true"><path d="M3 6h32M14 13h40" stroke="#ecf1f6" stroke-width="1.3" opacity=".75" stroke-linecap="round"/></svg><span>Wind. Faster is stronger</span></div>
+    <div class="sign"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter</span></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
   </section>
   <div id="right">
     <div class="tools"><button id="home" class="btn glass" title="Whole country (H)" aria-label="Whole country">${icon('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>')}<kbd>H</kbd></button><button id="full" class="btn glass" title="Full screen (F)" aria-label="Full screen">${icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}<kbd>F</kbd></button></div>
     <section id="one" class="card glass" hidden>
-      <h2>This fire</h2>
+      <h2>The fire nearest the center</h2>
       <div class="ask"><span>Is it growing?</span><b class="grow"></b><small class="how"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
       <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>GOES pixels on fire in the last 2 hours. The shaded part is everywhere it has seen fire so far</span></div>
@@ -70,7 +70,7 @@ const ready = new Promise<void>((ok) => map.once("load", () => {
   // up close: the satellite's own pixels, dissolved
   const inn = (v: number) => ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 0, CLOSE, v] as unknown as number;
   map.addLayer({ id: "sofar", type: "fill", source: "sofar", minzoom: CLOSE - 0.5, paint: { "fill-color": YELLOW, "fill-opacity": inn(0.16), "fill-antialias": false } }, label);
-  map.addLayer({ id: "edge", type: "line", source: "edge", minzoom: CLOSE - 0.5, layout: { "line-join": "round" }, paint: { "line-color": YELLOW, "line-width": 2.4, "line-opacity": inn(1) } }, label);
+  map.addLayer({ id: "edge", type: "line", source: "edge", minzoom: CLOSE - 0.5, layout: { "line-join": "round" }, paint: { "line-color": YELLOW, "line-width": ["case", ["get", "main"], 3, 1.4], "line-opacity": inn(1) } }, label);
   // far out: a circle by heat
   map.addLayer({ id: "circles", type: "circle", source: "circles", maxzoom: CLOSE, paint: { "circle-opacity": 0, "circle-radius": ["get", "r"], "circle-stroke-color": YELLOW, "circle-stroke-width": 1.7, "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 1, CLOSE, 0] } });
   ok();
@@ -98,7 +98,7 @@ const say = (k: string, m = "") => {
 };
 const time = (p = pos) => day.t0 + p * STEP * HOUR;
 /** The time fires are shown for: the clock's, but never past what GOES has seen. */
-const seen = () => Math.min(time(), end);
+const seen = () => (live && time() > end - HOUR ? end : Math.min(time(), end));
 const near = () => map.getZoom() >= CLOSE - 0.25;
 
 async function fill(n: number) {
@@ -136,7 +136,7 @@ function sides(): [Frame, Frame, number] | null {
   const f = frames[a], g = frames[b];
   return f && g ? [f, g, b > a ? (pos - a) / (b - a) : 0] : f || g ? [(f ?? g)!, (f ?? g)!, 0] : null;
 }
-const line = (rings: [number, number][][]) => ({ type: "Feature" as const, properties: {}, geometry: { type: "MultiLineString" as const, coordinates: rings } });
+const line = (rings: [number, number][][], main: boolean) => ({ type: "Feature" as const, properties: { main }, geometry: { type: "MultiLineString" as const, coordinates: rings } });
 let drawn = "", circles: Fire[] = [];
 async function show() {
   clock();
@@ -153,7 +153,7 @@ async function show() {
 }
 /** Fires for the clock, redone when it passes a half hour, when scans come in, or on crossing between far and close. */
 function drawFires() {
-  const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), key = `${turn} ${t} ${watch.version} ${near()}`;
+  const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon}`;
   if (key !== drawn) {
     drawn = key;
     const set = (id: string, features: object[]) => (map.getSource(id) as maplibregl.GeoJSONSource).setData({ type: "FeatureCollection", features } as never);
@@ -161,13 +161,15 @@ function drawFires() {
     circles = watch.fires(t, 3).filter((f) => (([c, r]) => c >= 0 && r >= 0 && c < 1799 && r < 1059)(cell(f.lon, f.lat)));
     set("circles", circles.map((f, i) => ({ type: "Feature", properties: { i, r: 3 + Math.min(13, Math.sqrt(f.heat) / 5) }, geometry: { type: "Point", coordinates: [f.lon, f.lat] } })));
     if (near()) {
-      set("edge", [line(outline(watch.pixels(t, 2)))]);
+      const px = [...watch.pixels(t, 2)], mine = (k: number) => !!f?.px.has(k);
+      // the fire the card is about has the heavier line
+      set("edge", [line(outline(new Set(px.filter((k) => !mine(k)))), false), line(outline(new Set(px.filter(mine))), true)]);
       set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(watch.pixels(t, 99)) } }]);
     }
     const n = circles.length, read = watch.scans[0].length + watch.scans[1].length;
-    $(".fires").innerHTML = !read ? "Reading GOES" : n ? `<b>${n}</b> ${n === 1 ? "place" : "places"} GOES flagged as fire, 3 hours to ${clockText(seen())}` : `GOES sees no fires, 3 hours to ${clockText(seen())}`;
+    $(".fires").innerHTML = !read ? "Reading GOES" : n ? `<b>${n}</b> ${n === 1 ? "place" : "places"} GOES flagged as fire, 3 hours to ${clockText(Math.round(seen() / HOUR) * HOUR)}` : `GOES sees no fires, 3 hours to ${clockText(Math.round(seen() / HOUR) * HOUR)}`;
   }
-  tell(t);
+  tell(t, f);
 }
 
 const clockText = (t: number, o: Intl.DateTimeFormatOptions = { hour: "numeric", timeZoneName: "short" }) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", ...o });
@@ -180,13 +182,16 @@ function clock() {
 
 const WAYS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
 const way = (x: number, y: number) => WAYS[Math.round((Math.atan2(x, y) * 4) / Math.PI + 8) % 8]!;
-/** The fire nearest the middle of the view, and the answers about it, in words. */
+/** The fire nearest the middle of the view. One fire over the whole stretch, so its pixels can be set against earlier ones. */
+function pick() {
+  if (!near()) return undefined;
+  const c = map.getCenter(), b = map.getBounds(), far = (f: Fire) => Math.hypot((f.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180), f.lat - c.lat);
+  return together().filter((f) => b.contains([f.lon, f.lat])).sort((p, q) => far(p) - far(q))[0];
+}
+/** The answers about it, in words. */
 let told = "";
-function tell(t: number) {
-  const c = map.getCenter(), b = map.getBounds(), box = $("#one");
-  // one fire over the whole stretch, so its pixels now can be set against its pixels earlier
-  const all = near() ? together().filter((f) => b.contains([f.lon, f.lat])) : [], far = (f: Fire) => Math.hypot((f.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180), f.lat - c.lat);
-  const f = all.sort((p, q) => far(p) - far(q))[0];
+function tell(t: number, f: Fire | undefined) {
+  const box = $("#one");
   box.hidden = !f;
   if (!f) return;
   const v = wind.near(f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${v?.map((x) => x.toFixed(1))}`;
@@ -201,7 +206,7 @@ function tell(t: number) {
     : back < 1 ? ["Just appeared", `First flagged ${clockText(first, { hour: "numeric", minute: "2-digit", timeZoneName: "short" })}. ${miles}`]
     : !was.size ? ["Back in view", `Not seen ${ago}. ${miles}`]
     : now.size - was.size >= 2 && x >= 1.3 ? ["Growing", `${times}. ${miles}`]
-    : was.size - now.size >= 2 && x <= 0.75 ? ["Shrinking", `About ${Math.round(x * 100)}% of its size ${ago}. ${miles}`]
+    : was.size - now.size >= 2 && x <= 0.75 ? ["Quieter", `GOES sees ${Math.round(x * 100)}% as much burning as ${ago}. That means less heat, not a smaller fire. ${miles}`]
     : ["Holding", `About the same as ${ago}. ${miles}`];
   $(".grow").textContent = word;
   $(".how").textContent = how;
@@ -279,8 +284,12 @@ const home = () => map.fitBounds(BOUNDS, { padding: padding(), duration: 1600 })
 $("#full").onclick = full;
 $("#home").onclick = home;
 $("#play").onclick = () => play(!playing);
-$("[data-now]").onclick = today;
-for (const b of document.querySelectorAll<HTMLElement>("[data-past]")) b.onclick = () => go(PAST[+b.dataset.past!]!);
+$("[data-now]").onclick = () => (home(), today());
+for (const b of document.querySelectorAll<HTMLElement>("[data-past]")) b.onclick = () => {
+  const p = PAST[+b.dataset.past!]!;
+  map.flyTo({ center: p.place, zoom: p.zoom, duration: 2400 });
+  go(p);
+};
 $<HTMLInputElement>(".slide").oninput = (e) => {
   play(false);
   pos = +(e.target as HTMLInputElement).value;
