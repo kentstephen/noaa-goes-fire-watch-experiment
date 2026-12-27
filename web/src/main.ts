@@ -6,23 +6,23 @@ import mlWorker from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 import { CORNERS, fosbergCanvas, RAMP } from "./fosberg";
 import { area, cells, type Fire, outline, Watch } from "./goes";
-import { windLines } from "./wind";
+import { windAt } from "./wind";
 import { cell, type WxAnswer, type WxAsk } from "./wx.worker";
 import WxWorker from "./wx.worker.ts?worker";
 
 maplibregl.setWorkerUrl(mlWorker);
-const HOUR = 3_600_000, STEP = 3, N = 9, CLOSE = 7.5;
-/** Milliseconds for three hours: quicker over the country, slower beside a fire. */
-const PACE = [1700, 3200] as const;
+const HOUR = 3_600_000, N = 25, CLOSE = 7.5;
+/** Milliseconds an hour: quicker over the country, slower beside a fire. */
+const PACE = [300, 600] as const;
 const $ = <T extends HTMLElement = HTMLElement>(q: string) => document.querySelector<T>(q)!;
 const icon = (d: string) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const PLAY = icon('<path d="M7 5l12 7-12 7z" fill="currentColor"/>'), PAUSE = icon('<path d="M8 5v14M16 5v14"/>');
 
-/** A day to show: 24 hours from t0 in steps of 3, opening on step `at`. Today runs from 12 hours ago to 12 hours ahead. */
+/** A day to show: 24 hours from t0, opening on hour `at`. Today runs from 12 hours ago to 12 hours ahead. */
 type Day = { t0: number; at: number };
 const PAST: (Day & { name: string; place: [number, number]; zoom: number })[] = [
-  { name: "Park Fire", t0: Date.UTC(2024, 6, 24, 18), at: 1, place: [-121.75, 39.98], zoom: 9 },
-  { name: "Los Angeles", t0: Date.UTC(2025, 0, 7, 15), at: 1, place: [-118.35, 34.13], zoom: 9.2 },
+  { name: "Park Fire", t0: Date.UTC(2024, 6, 24, 18), at: 3, place: [-121.75, 39.98], zoom: 9 },
+  { name: "Los Angeles", t0: Date.UTC(2025, 0, 7, 15), at: 3, place: [-118.35, 34.13], zoom: 9.2 },
 ];
 
 document.body.insertAdjacentHTML("beforeend", `
@@ -32,7 +32,6 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
     <div class="key"><span>Fire weather</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
-    <div class="sign"><svg width="58" height="20" aria-hidden="true"><path d="M3 6h32M14 13h40" stroke="#ecf1f6" stroke-width="1.3" opacity=".75" stroke-linecap="round"/></svg><span>Wind. Faster is stronger</span></div>
     <div class="sign"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter</span></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
@@ -60,7 +59,7 @@ const map = new maplibregl.Map({ container: "map", style: "https://basemaps.cart
 map.touchZoomRotate.disableRotation();
 map.keyboard.disableRotation();
 new ResizeObserver(() => map.resize()).observe($("#map"));
-const art = fosbergCanvas(), wind = windLines(map), EMPTY = { type: "FeatureCollection" as const, features: [] };
+const art = fosbergCanvas(), EMPTY = { type: "FeatureCollection" as const, features: [] };
 const ready = new Promise<void>((ok) => map.once("load", () => {
   const label = map.getStyle().layers.find((l) => l.type === "symbol")?.id, YELLOW = "#ffe95c";
   map.addSource("fos", { type: "canvas", canvas: art.canvas, coordinates: CORNERS, animate: false });
@@ -96,9 +95,10 @@ const say = (k: string, m = "") => {
   m ? errors.set(k, m) : errors.delete(k);
   $(".err").textContent = [...errors.values()].join(" ");
 };
-const time = (p = pos) => day.t0 + p * STEP * HOUR;
+const time = (p = pos) => day.t0 + p * HOUR;
 /** The time fires are shown for: the clock's, but never past what GOES has seen. */
 const seen = () => (live && time() > end - HOUR ? end : Math.min(time(), end));
+const upTo = () => (live && seen() === end ? clockText(end, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : clockText(Math.round(seen() / HOUR) * HOUR));
 const near = () => map.getZoom() >= CLOSE - 0.25;
 
 async function fill(n: number) {
@@ -141,7 +141,6 @@ let drawn = "", circles: Fire[] = [];
 async function show() {
   clock();
   const s = sides();
-  wind.set(s && { a: s[0].wind, b: s[1].wind, f: s[2] });
   await ready;
   if (s) art.draw(s[0].tex, s[1].tex, s[2]);
   else art.clear();
@@ -167,16 +166,16 @@ function drawFires() {
       set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(watch.pixels(t, 99)) } }]);
     }
     const n = circles.length, read = watch.scans[0].length + watch.scans[1].length;
-    $(".fires").innerHTML = !read ? "Reading GOES" : n ? `<b>${n}</b> ${n === 1 ? "place" : "places"} GOES flagged as fire, 3 hours to ${clockText(Math.round(seen() / HOUR) * HOUR)}` : `GOES sees no fires, 3 hours to ${clockText(Math.round(seen() / HOUR) * HOUR)}`;
+    $(".fires").innerHTML = !read ? "Reading GOES" : n ? `<b>${n}</b> ${n === 1 ? "place" : "places"} GOES flagged as fire, 3 hours to ${upTo()}` : `GOES sees no fires, 3 hours to ${upTo()}`;
   }
   tell(t, f);
 }
 
 const clockText = (t: number, o: Intl.DateTimeFormatOptions = { hour: "numeric", timeZoneName: "short" }) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", ...o });
 function clock() {
-  const t = Math.round(time() / HOUR) * HOUR, ahead = Math.round((time() - end) / HOUR);
+  const t = Math.round(time() / HOUR) * HOUR, ahead = pos - day.at;
   $(".clock b").textContent = clockText(t);
-  $(".clock span").textContent = live ? (Math.abs(ahead) < 1 ? "Now" : `${clockText(t, { weekday: "short", month: "short", day: "numeric" })}${ahead > 0 ? ", forecast" : ""}`) : clockText(t, { month: "short", day: "numeric", year: "numeric" });
+  $(".clock span").textContent = live ? (Math.abs(pos - day.at) < 0.5 ? "Now" : `${clockText(t, { weekday: "short", month: "short", day: "numeric" })}${ahead > 0 ? ", forecast" : ""}`) : clockText(t, { month: "short", day: "numeric", year: "numeric" });
   $<HTMLInputElement>(".slide").value = String(pos);
 }
 
@@ -194,7 +193,7 @@ function tell(t: number, f: Fire | undefined) {
   const box = $("#one");
   box.hidden = !f;
   if (!f) return;
-  const v = wind.near(f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${v?.map((x) => x.toFixed(1))}`;
+  const near = sides(), v = near && windAt(near[near[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${v?.map((x) => x.toFixed(1))}`;
   if (key === told) return;
   told = key;
   const at = (u: number) => new Set([...watch.pixels(u, 2)].filter((p) => f.px.has(p))), sat = +(f.lon > -105);
@@ -227,7 +226,7 @@ function tick(now: number) {
   last = now;
   if (pos >= N - 1) {
     // rest on the last hour, then start again
-    if ((hold += dt) > 1600) (hold = 0), (pos = 0);
+    if ((hold += dt) > 900) (hold = 0), (pos = 0);
     else return;
   } else if ((frames[k] || missing.has(k)) && (frames[k + 1] || missing.has(k + 1))) pos = Math.min(N - 1, pos + dt / PACE[near() ? 1 : 0]);
   else return;
@@ -251,7 +250,7 @@ function go(d: Day, now = false) {
   errors.clear();
   say("");
   [day, live, pos, hold, frames] = [d, now, d.at, 0, Array(N).fill(null)];
-  end = now ? Date.now() : d.t0 + (N - 1) * STEP * HOUR;
+  end = now ? Date.now() : d.t0 + (N - 1) * HOUR;
   watch = new Watch(d.t0 - 3 * HOUR, end, () => drawFiresSoon());
   $<HTMLInputElement>("input[type=date]").value = new Date(time()).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
   document.querySelectorAll<HTMLElement>("[data-past]").forEach((b) => b.setAttribute("aria-pressed", String(!now && PAST[+b.dataset.past!]!.t0 === d.t0)));
@@ -267,7 +266,7 @@ let soon = 0;
 const drawFiresSoon = () => {
   if (!soon) soon = window.setTimeout(() => ((soon = 0), void ready.then(drawFires)), 150);
 };
-const today = () => go({ t0: Math.floor(Date.now() / HOUR) * HOUR - 12 * HOUR, at: 4 }, true);
+const today = () => go({ t0: Math.floor(Date.now() / HOUR) * HOUR - 12 * HOUR, at: 12 }, true);
 
 const hit = (p: maplibregl.Point) => (map.getLayer("circles") && map.getZoom() < CLOSE ? map.queryRenderedFeatures([[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]], { layers: ["circles"] })[0] : undefined);
 map.on("click", (e) => {
@@ -298,7 +297,7 @@ $<HTMLInputElement>(".slide").oninput = (e) => {
 // a picked day runs from 13:00 UTC (8 AM EST, 9 AM EDT)
 $<HTMLInputElement>("input[type=date]").onchange = (e) => {
   const v = (e.target as HTMLInputElement).value, t0 = Date.parse(`${v}T13:00:00Z`);
-  if (v) t0 + 24 * HOUR > Date.now() ? today() : go({ t0, at: 2 });
+  if (v) t0 + 24 * HOUR > Date.now() ? today() : go({ t0, at: 6 });
 };
 addEventListener("keydown", (e) => {
   if ((e.target as HTMLElement).matches("input[type=date]") || e.metaKey || e.ctrlKey) return;

@@ -64,13 +64,13 @@ Fire records are from NIFC's WFIGS services.
 
 `web/` is a static page with no server of its own. It reads NOAA's public files in the browser.
 
-- **Color** is fire weather (the Fosberg index), worked out from HRRR temperature, humidity and wind on its 3 km grid.
-- **Moving lines** are the 10 m wind from the same files. They share no color scale: a faster line is a stronger wind.
+- **Color** is fire weather (the Fosberg index), worked out from HRRR temperature, humidity and wind on its 3 km grid. It
+  plays hour by hour as one layer, with nothing drawn below 20. The wind is part of the index, so it is not drawn again.
 - **Yellow** is fire seen by GOES. Far out, a circle is bigger when the fire is hotter. Up close it is the satellite's own
   pixels from the last two hours, dissolved into one outline, with everywhere seen on fire so far shaded.
 - The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023.
 
 GOES pixels are 2 km wide or more, so an outline is rough, and the wind is a forecast that does not know about canyons or
-the fire's own wind. Not for emergency decisions. One day loads about 70 to 90 MB of weather and 10 to 25 MB of GOES scans.
+the fire's own wind. Not for emergency decisions. One day loads about 190 MB of weather and 10 to 30 MB of GOES scans.
 
     cd web && npm install && npm run dev

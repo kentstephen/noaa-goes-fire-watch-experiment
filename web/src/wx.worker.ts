@@ -70,10 +70,10 @@ async function hour(valid: number) {
 export const W = 2000, TOP = 100;
 const merc = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * D2R) / 2)), YN = merc(BOX.n), YS = merc(BOX.s);
 export const H = Math.round((W * (YN - YS)) / ((BOX.e - BOX.w) * D2R));
-/** Wind steps of a third of a meter a second, east and north; NONE over water and outside HRRR. */
-export const PER = 3, NONE = -128;
+/** Wind for the words beside a fire: every fourth cell, in thirds of a meter a second, east and north; NONE over water. */
+export const PER = 3, NONE = -128, EACH = 4, WW = W / EACH, WH = Math.floor(H / EACH);
 function flat({ index, u: U, v: V, land }: { index: Float32Array; u: Float32Array; v: Float32Array; land: Float32Array }) {
-  const grid = new Uint8Array(W * H), wind = new Int8Array(W * H * 2).fill(NONE), byte = (x: number) => Math.max(-127, Math.min(127, Math.round(x * PER)));
+  const grid = new Uint8Array(W * H), wind = new Int8Array(WW * WH * 2).fill(NONE), byte = (x: number) => Math.max(-127, Math.min(127, Math.round(x * PER)));
   for (let j = 0; j < H; j++) {
     const lat = (2 * Math.atan(Math.exp(YN - ((j + 0.5) / H) * (YN - YS))) - Math.PI / 2) / D2R;
     for (let i = 0; i < W; i++) {
@@ -82,11 +82,12 @@ function flat({ index, u: U, v: V, land }: { index: Float32Array; u: Float32Arra
       const k = r0 * NX + c0, u = c - c0, w = r - r0, o = j * W + i;
       const at = (f: Float32Array) => (f[k]! * (1 - u) + f[k + 1]! * u) * (1 - w) + (f[k + NX]! * (1 - u) + f[k + NX + 1]! * u) * w;
       grid[o] = Math.min(255, (at(index) / TOP) * 255);
-      if (at(land) < 0.5) continue;
+      const q = j / EACH, p = i / EACH;
+      if (q % 1 || p % 1 || q >= WH || at(land) < 0.5) continue;
       // HRRR gives wind along its own grid; turned here to true east and north
       const t = N * (lon + 97.5) * D2R, x = at(U), y = at(V);
-      wind[2 * o] = byte(Math.cos(t) * x + Math.sin(t) * y);
-      wind[2 * o + 1] = byte(Math.cos(t) * y - Math.sin(t) * x);
+      wind[2 * (q * WW + p)] = byte(Math.cos(t) * x + Math.sin(t) * y);
+      wind[2 * (q * WW + p) + 1] = byte(Math.cos(t) * y - Math.sin(t) * x);
     }
   }
   return { grid, wind };

@@ -4,7 +4,7 @@ import { BOX, H, TOP, W } from "./wx.worker";
  * Fire weather as a picture that moves: each loaded hour is a texture of index values, and the values themselves are mixed
  * between two hours before they are colored, so the map changes smoothly.
  */
-/** Inferno from dark violet up to orange, brightness rising all the way; its yellow end is left to the fires. Clear below 10. */
+/** Inferno from dark violet up to orange, brightness rising all the way; its yellow end is left to the fires. Nothing is drawn below 20. */
 export const RAMP = ["#1b0c41", "#3b0f63", "#5c166e", "#7f1e6c", "#a22b62", "#c23b50", "#dc5039", "#ee6a24"];
 export const CORNERS: [[number, number], [number, number], [number, number], [number, number]] = [[BOX.w, BOX.n], [BOX.e, BOX.n], [BOX.e, BOX.s], [BOX.w, BOX.s]];
 
@@ -16,8 +16,8 @@ precision highp float;
 uniform sampler2D a, b; uniform float f; uniform vec3 ramp[8]; in vec2 uv; out vec4 o;
 void main() {
   float z = mix(texture(a, uv).r, texture(b, uv).r, f) * ${TOP}.;
-  float x = clamp(z / 80., 0., 1.) * 7.; int i = int(min(x, 6.));
-  float w = .88 * clamp((z - 10.) / 25., 0., 1.);
+  float x = clamp((z - 10.) / 70., 0., 1.) * 7.; int i = int(min(x, 6.));
+  float w = .88 * smoothstep(19., 21., z);
   o = vec4(mix(ramp[i], ramp[i + 1], x - float(i)) * w, w);
 }`;
 
