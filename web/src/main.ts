@@ -4,6 +4,7 @@ import "./page.css";
 import * as maplibregl from "maplibre-gl";
 import mlWorker from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
+import { dryness } from "./dry";
 import { CORNERS, fosbergCanvas, RAMP } from "./fosberg";
 import { area, cells, type Fire, middle, outline, stateAt, Watch } from "./goes";
 import { windAt } from "./wind";
@@ -42,6 +43,7 @@ document.body.insertAdjacentHTML("beforeend", `
       <h2></h2>
       <div class="ask"><span>Is it growing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
+      <div class="ask"><span>How dry is it there?</span><b class="dry"></b><small class="than"></small></div>
       <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>GOES pixels on fire over 2 hours, faint once it stops. The shaded part is everywhere it has burned so far</span></div>
       <p class="note">GOES pixels are 2 km wide or more, so this edge is rough. Not for emergency decisions.</p>
     </section>
@@ -51,7 +53,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="clock"><b></b><span></span></div>
     <div class="rail"><input class="slide" type="range" min="0" max="${N - 1}" step="0.05" aria-label="Time, over 24 hours"><em>now</em></div>
   </section>
-  <div id="credit">NOAA HRRR and GOES &middot; &copy; CARTO &copy; OpenStreetMap contributors</div>`);
+  <div id="credit">NOAA HRRR and GOES &middot; gridMET &middot; &copy; CARTO &copy; OpenStreetMap contributors</div>`);
 $("#main .key i").style.background = `linear-gradient(90deg, #1b0c4100, ${RAMP.slice(1).join(", ")})`;
 
 const BOUNDS: [number, number, number, number] = [-125, 24, -66.5, 50], padding = () => (innerWidth > 900 ? { left: 270, right: 20, top: 20, bottom: 90 } : 10);
@@ -191,11 +193,28 @@ function pick() {
   const all = together().filter((f) => b.contains([f.lon, f.lat]));
   return all.find((f) => chosen !== null && f.px.has(chosen)) ?? all.sort((p, q) => far(p) - far(q))[0];
 }
+/** How dry the fire's place was on the day before the 24 hours, so nothing from the fire is in it. Asked once a fire has stayed on the card a moment. */
+let dryFor = "", dryWait = 0;
+function tellDry(f: Fire) {
+  const key = `${turn} ${f.lon.toFixed(1)} ${f.lat.toFixed(1)}`, put = (a: string, b = "") => (($(".dry").textContent = a), ($(".than").textContent = b));
+  if (key === dryFor) return;
+  dryFor = key;
+  clearTimeout(dryWait);
+  put("Reading the record");
+  dryWait = window.setTimeout(() => dryness(f.lon, f.lat, day.t0).then((d) => {
+    if (key !== dryFor) return;
+    if (!d) return put("No record here", "It covers land in the lower 48 states");
+    const p = Math.max(1, Math.min(99, Math.round(d.rank * 100))), on = new Date(d.day).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+    const word = p >= 90 ? "Much drier than normal" : p >= 75 ? "Drier than normal" : p >= 60 ? "A little drier than normal" : p > 40 ? "About normal" : p > 10 ? "Wetter than normal" : "Much wetter than normal";
+    put(word, `On ${on}, drier than ${p}% of days at this time of year, 1991 to 2020. Worked out from weather, not seen by satellite`);
+  }).catch(() => key === dryFor && put("Could not read it", "The gridMET server did not answer")), 500);
+}
 /** What became of it, in words. */
 let told = "";
 function tell(t: number, f: Fire | undefined) {
   $("#one").hidden = !f;
   if (!f) return;
+  tellDry(f);
   const sd = sides(), v = sd && windAt(sd[sd[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${chosen} ${v?.map((x) => x.toFixed(1))}`;
   if (key === told) return;
   told = key;

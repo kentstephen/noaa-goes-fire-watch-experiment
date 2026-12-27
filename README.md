@@ -68,6 +68,9 @@ Fire records are from NIFC's WFIGS services.
   plays hour by hour as one layer, with nothing drawn below 20. The wind is part of the index, so it is not drawn again.
 - **Yellow** is fire seen by GOES. Far out, a circle is bigger when the fire is hotter. Up close it is the satellite's own
   pixels from the last two hours, dissolved into one outline, with everywhere seen on fire so far shaded.
+- **How dry is it there?** The card compares the fire's place with its own past: gridMET's moisture of large dead logs on the
+  day before the 24 hours, against 1991 to 2020 within a week of the same date. It is worked out from weather, not seen by
+  satellite. In the Idaho tests fires came at somewhat drier than normal times (0.63 on 50 fires, 0.55 on 116; 0.5 = chance).
 - The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023.
 
 GOES pixels are 2 km wide or more, so an outline is rough, and the wind is a forecast that does not know about canyons or
