@@ -225,14 +225,16 @@ const together = () => {
   return (whole.key === key ? whole : (whole = { key, fires: watch.fires().filter(inside) })).fires;
 };
 
-let last = 0;
+/** Where the loop ends. Beside a fire today that is now: GOES has nothing for the hours ahead, and the fire would stand still. */
+const loopEnd = () => (live && near() ? day.at : N - 1);
+let last = 0, beat = 0;
 function tick(now: number) {
   if (!playing) return;
-  requestAnimationFrame(tick);
-  const dt = Math.min(100, now - last), k = Math.floor(pos + 1e-6);
+  // a frame's time can be a little before the moment play was pressed, and the clock must never go below the first hour
+  beat = requestAnimationFrame(tick);
+  const dt = Math.max(0, Math.min(100, now - last)), k = Math.floor(pos + 1e-6);
   last = now;
-  // beside a fire today the loop ends at now: GOES has nothing for the hours ahead, and the fire would stand still
-  if (pos >= (live && near() ? day.at : N - 1)) {
+  if (pos >= loopEnd()) {
     // rest on the last hour, then start again
     if ((hold += dt) > 900) (hold = 0), (pos = 0), void show();
     else return;
@@ -242,8 +244,11 @@ function tick(now: number) {
 }
 function play(on: boolean) {
   if (on && !playing) {
+    hold = 0;
+    if (pos >= loopEnd()) pos = 0;
     last = performance.now();
-    requestAnimationFrame(tick);
+    cancelAnimationFrame(beat);
+    beat = requestAnimationFrame(tick);
   }
   playing = on;
   $("#play").innerHTML = on ? PAUSE : PLAY;
@@ -314,15 +319,19 @@ $<HTMLInputElement>(".slide").oninput = (e) => {
 // a picked day runs from 13:00 UTC (8 AM EST, 9 AM EDT)
 $<HTMLInputElement>("input[type=date]").onchange = (e) => {
   const v = (e.target as HTMLInputElement).value, t0 = Date.parse(`${v}T13:00:00Z`);
+  (e.target as HTMLInputElement).blur();
   if (v) t0 + 24 * HOUR > Date.now() ? today() : go({ t0, at: 6 });
 };
 addEventListener("keydown", (e) => {
   if ((e.target as HTMLElement).matches("input[type=date]") || e.metaKey || e.ctrlKey) return;
   if (e.key === "f") full();
   if (e.key === "h") home();
-  if (e.key === " " && !(e.target as HTMLElement).matches("button")) {
-    e.preventDefault();
-    play(!playing);
-  }
 });
+// Space always plays and pauses, wherever the last click was; Enter still presses a button reached by Tab
+for (const type of ["keydown", "keyup"] as const) addEventListener(type, (e) => {
+  if (e.key !== " " || (e.target as HTMLElement).matches("input[type=date]")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (type === "keydown" && !e.repeat) play(!playing);
+}, { capture: true });
 today();
