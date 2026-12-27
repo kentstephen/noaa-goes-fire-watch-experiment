@@ -35,7 +35,11 @@ first saw them, 32 of which passed 1,000 acres.
 | Fosberg | 0.58 [0.45, 0.70] |
 | Fosberg x fuel type x HLS (the rule fixed beforehand) | 0.56 [0.43, 0.70] |
 
-GOES and the amount of vegetation carry some signal. HLS and Sentinel-1 have not added any so far. The samples are small and
+**A second rule, checked once on fires it had not seen.** The mean of GOES fire power, Fosberg and vegetation volume was fixed in
+a commit before any 2023 or 2025 fire was read. On those 37 fires a big one ranked higher 0.76 of the time [0.55, 0.94]. Only 6 of
+the 37 passed 1,000 acres, so the interval is wide. (On the 2024 and 2026 fires it was chosen from: 0.79 [0.67, 0.89].)
+
+GOES and the amount of vegetation carry some signal. HLS and Sentinel-1 have not added any to fire size so far. The samples are small and
 cover one region.
 
 **Drier than its own past?** (`scripts/predry*.py`): 90 fires drawn, 76 scored on leaf water. The ground before a fire was
@@ -45,7 +49,8 @@ not reliably drier than on the same dates in earlier years, and the placebo year
 
 `scripts/goes_cube.py` indexes NOAA's netCDF files with VirtualiZarr into an Icechunk store of byte references. No pixels are
 copied. For two days of scans it read 2.8 MB where the files hold 25 MB, and gave the same fire pixels. The store also
-opens in a browser from a static host, with icechunk-js and zarrita.
+opens in a browser from a static host, with icechunk-js and zarrita. Building it is the slow part: about 6 minutes for a season of
+5,180 scans, two seasons at once. For a single pass over a whole season, fetching the small files whole is faster (under a minute).
 
 ## Running
 
