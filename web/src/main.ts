@@ -32,8 +32,8 @@ document.body.insertAdjacentHTML("beforeend", `
     <h1>Fire watch</h1>
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
-    <div class="key"><span>Fire weather</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
-    <div class="sign"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter. Faint is not burning at this hour</span></div>
+    <div class="key far"><span>Fire weather</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
+    <div class="sign far"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter. Faint is not burning at this hour</span></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
   </section>
@@ -53,10 +53,10 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="clock"><b></b><span></span></div>
     <div class="rail"><input class="slide" type="range" min="0" max="${N - 1}" step="0.05" aria-label="Time, over 24 hours"><em>now</em></div>
   </section>
-  <div id="credit">NOAA HRRR and GOES &middot; gridMET &middot; &copy; CARTO &copy; OpenStreetMap contributors</div>`);
+  <div id="credit"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; &copy; CARTO &copy; OpenStreetMap contributors</div>`);
 $("#main .key i").style.background = `linear-gradient(90deg, #1b0c4100, ${RAMP.slice(1).join(", ")})`;
 
-const BOUNDS: [number, number, number, number] = [-125, 24, -66.5, 50], padding = () => (innerWidth > 900 ? { left: 270, right: 20, top: 20, bottom: 90 } : 10);
+const BOUNDS: [number, number, number, number] = [-125, 24, -66.5, 50], padding = () => (innerWidth > 900 ? { left: 270, right: 20, top: 20, bottom: 70 } : 10);
 const map = new maplibregl.Map({ container: "map", style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json", bounds: BOUNDS, fitBoundsOptions: { padding: padding() }, attributionControl: false, hash: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 0, renderWorldCopies: false });
 map.touchZoomRotate.disableRotation();
 map.keyboard.disableRotation();
@@ -66,7 +66,7 @@ const ready = new Promise<void>((ok) => map.once("load", () => {
   const label = map.getStyle().layers.find((l) => l.type === "symbol")?.id, YELLOW = "#ffe95c";
   map.addSource("fos", { type: "canvas", canvas: art.canvas, coordinates: CORNERS, animate: false });
   // under the water, so only land is painted
-  map.addLayer({ id: "fos", type: "raster", source: "fos", paint: { "raster-fade-duration": 0, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 6, 1, 9.5, 0.35] } }, map.getLayer("water") ? "water" : label);
+  map.addLayer({ id: "fos", type: "raster", source: "fos", paint: { "raster-fade-duration": 0, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 6, 1, CLOSE, 0.6, CLOSE + 0.8, 0] } }, map.getLayer("water") ? "water" : label);
   for (const s of ["circles", "sofar", "edge"]) map.addSource(s, { type: "geojson", data: EMPTY });
   // up close: the satellite's own pixels, dissolved
   const inn = (v: number) => ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 0, CLOSE, v] as unknown as number;
@@ -172,6 +172,7 @@ function drawFires() {
     $(".fires").innerHTML = !read ? "Reading GOES" : circles.length ? `<b>${n}</b> burning at ${upTo()}, of <b>${circles.length}</b> GOES flagged as fire ${live ? "since " + clockText(watch.from) : "in these 24 hours"}` : "GOES sees no fires in these hours";
   }
   tell(t, f);
+  showGround();
 }
 
 const clockText = (t: number, o: Intl.DateTimeFormatOptions = { hour: "numeric", timeZoneName: "short" }) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", ...o });
@@ -192,6 +193,23 @@ function pick() {
   const c = map.getCenter(), b = map.getBounds(), far = (f: Fire) => Math.hypot((f.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180), f.lat - c.lat);
   const all = together().filter((f) => b.contains([f.lon, f.lat]));
   return all.find((f) => chosen !== null && f.px.has(chosen)) ?? all.sort((p, q) => far(p) - far(q))[0];
+}
+/** Up close, the ground as it looked the whole year before, so a burn shown here is not already in the picture. The newest open mosaic is 2025's. */
+let photo: Promise<ReturnType<typeof import("./ground").ground>> | null = null;
+let shownYear: number | null = null;
+const names = new Map<string, unknown>();
+function showGround() {
+  const y = near() ? Math.min(2025, Math.max(2022, new Date(day.t0).getUTCFullYear() - 1)) : null;
+  if (y === shownYear) return;
+  shownYear = y;
+  document.body.classList.toggle("close", !!y);
+  // place names are dim gray for the dark map; over the picture they need to be light
+  for (const l of map.getStyle().layers) if (l.type === "symbol") {
+    if (!names.has(l.id)) names.set(l.id, map.getPaintProperty(l.id, "text-color"));
+    map.setPaintProperty(l.id, "text-color", y ? "#e6e9ec" : (names.get(l.id) as string));
+  }
+  $("#photo").textContent = y ? `Ground: how it looked in ${y}. Sentinel-2 mosaic by Earth Genome, CC BY 4.0. ` : "";
+  if (y || photo) (photo ??= import("./ground").then((g) => g.ground(map, "sofar"))).then((g) => g.show(shownYear)).catch(() => ((photo = null), say("ground", "The satellite picture did not load.")));
 }
 /** How dry the fire's place was on the day before the 24 hours, so nothing from the fire is in it. Asked once a fire has stayed on the card a moment. */
 let dryFor = "", dryWait = 0;
