@@ -40,11 +40,11 @@ document.body.insertAdjacentHTML("beforeend", `
   <div id="right">
     <div class="tools"><button id="home" class="btn glass" title="Whole country (H)" aria-label="Whole country">${icon('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>')}<kbd>H</kbd></button><button id="full" class="btn glass" title="Full screen (F)" aria-label="Full screen">${icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}<kbd>F</kbd></button></div>
     <section id="one" class="card glass" hidden>
-      <h2></h2>
-      <div class="ask"><span>Is it growing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
+      <div><h2></h2><p class="asof"></p></div>
+      <div class="ask"><span>What is it doing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
       <div class="ask"><span>How dry is it there?</span><b class="dry"></b><small class="than"></small></div>
-      <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>GOES pixels on fire over 2 hours, faint once it stops. The shaded part is everywhere it has burned so far</span></div>
+      <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>Everywhere GOES has seen it burn in these 24 hours</span></div>
       <p class="note">GOES pixels are 2 km wide or more, so this edge is rough. Not for emergency decisions.</p>
     </section>
   </div>
@@ -71,7 +71,7 @@ const ready = new Promise<void>((ok) => map.once("load", () => {
   // up close: the satellite's own pixels, dissolved
   const inn = (v: number) => ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 0, CLOSE, v] as unknown as number;
   map.addLayer({ id: "sofar", type: "fill", source: "sofar", minzoom: CLOSE - 0.5, paint: { "fill-color": YELLOW, "fill-opacity": inn(0.16), "fill-antialias": false } }, label);
-  map.addLayer({ id: "edge", type: "line", source: "edge", minzoom: CLOSE - 0.5, layout: { "line-join": "round" }, paint: { "line-color": YELLOW, "line-width": ["case", ["get", "main"], 3, 1.4], "line-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 0, CLOSE, ["case", ["get", "burning"], 1, 0.45]] } }, label);
+  map.addLayer({ id: "edge", type: "line", source: "edge", minzoom: CLOSE - 0.5, layout: { "line-join": "round" }, paint: { "line-color": YELLOW, "line-width": ["case", ["get", "main"], 3, 1.4], "line-opacity": inn(1) } }, label);
   // far out: a circle by heat
   map.addLayer({ id: "circles", type: "circle", source: "circles", maxzoom: CLOSE, paint: { "circle-opacity": 0, "circle-radius": ["get", "r"], "circle-stroke-color": YELLOW, "circle-stroke-width": 1.7, "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, ["case", ["get", "burning"], 1, 0.4], CLOSE, 0] } });
   ok();
@@ -98,13 +98,13 @@ const say = (k: string, m = "") => {
   $(".err").textContent = [...errors.values()].join(" ");
 };
 const time = (p = pos) => day.t0 + p * HOUR;
-/** The time fires are shown for: the clock's, but never past what GOES has seen. */
-const seen = () => (live && time() > end - HOUR ? end : Math.min(time(), end));
+/** The time fires are shown for. Far out it is the clock's, never past what GOES has seen; up close there is no clock, only the latest. */
+const seen = () => (near() ? end : live && time() > end - HOUR ? end : Math.min(time(), end));
 const upTo = () => (live && seen() === end ? clockText(end, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : clockText(Math.round(seen() / HOUR) * HOUR));
 const near = () => map.getZoom() >= CLOSE - 0.25;
 
 async function fill(n: number) {
-  const todo = Array.from({ length: N }, (_, i) => (day.at + i) % N);
+  const todo = [...new Set([day.at, latest(), ...Array.from({ length: N }, (_, i) => (day.at + i) % N)])];
   await Promise.all(wxs.map(async (w) => {
     for (let k = todo.shift(); k !== undefined && n === turn; k = todo.shift()) {
       const a = await weather(w, time(k));
@@ -130,19 +130,21 @@ function scans() {
   void get(1, 60);
 }
 
-/** Loaded steps on both sides of the clock. */
-function sides(): [Frame, Frame, number] | null {
+/** The last hour that is not a forecast of what is still to come. */
+const latest = () => (live ? day.at : N - 1);
+/** Loaded steps on both sides of an hour. */
+function sides(pos: number): [Frame, Frame, number] | null {
   let a = Math.min(N - 1, Math.floor(pos + 1e-6)), b = Math.min(N - 1, a + 1);
   while (a > 0 && !frames[a]) a--;
   while (b < N - 1 && !frames[b]) b++;
   const f = frames[a], g = frames[b];
   return f && g ? [f, g, b > a ? (pos - a) / (b - a) : 0] : f || g ? [(f ?? g)!, (f ?? g)!, 0] : null;
 }
-const line = (rings: [number, number][][], main: boolean, burning: boolean) => ({ type: "Feature" as const, properties: { main, burning }, geometry: { type: "MultiLineString" as const, coordinates: rings } });
+const line = (rings: [number, number][][], main: boolean) => ({ type: "Feature" as const, properties: { main }, geometry: { type: "MultiLineString" as const, coordinates: rings } });
 let drawn = "", circles: Fire[] = [];
 async function show() {
   clock();
-  const s = sides();
+  const s = sides(pos);
   await ready;
   if (s) art.draw(s[0].tex, s[1].tex, s[2]);
   else art.clear();
@@ -154,7 +156,8 @@ async function show() {
 }
 /**
  * Fires for the clock, redone when it passes a half hour, when scans come in, or on crossing between far and close. Every
- * fire of the 24 hours is on the map the whole time: bright while GOES sees it burning, faint before and after.
+ * fire of the 24 hours is on the map the whole time. Far out it is bright while GOES sees it burning, faint before and
+ * after; up close it is one still outline of everywhere it has burned, and the card says the rest.
  */
 function drawFires() {
   const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon}`;
@@ -165,8 +168,8 @@ function drawFires() {
     const now = circles.map((x) => stateAt(x, t));
     set("circles", circles.map((x, i) => ({ type: "Feature", properties: { i, burning: now[i]!.burning, r: 3 + Math.min(13, Math.sqrt(now[i]!.heat) / 5) }, geometry: { type: "Point", coordinates: [x.lon, x.lat] } })));
     if (near()) {
-      set("edge", circles.map((x, i) => line(outline(now[i]!.px), x === f, now[i]!.burning)));
-      set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(new Set(circles.flatMap((x) => x.seen.filter((s) => s.t <= t).flatMap((s) => s.px)))) } }]);
+      set("edge", circles.map((x) => line(outline(x.px), x === f)));
+      set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(new Set(circles.flatMap((x) => [...x.px]))) } }]);
     }
     const n = now.filter((s) => s.burning).length, read = watch.scans[0].length + watch.scans[1].length;
     $(".fires").innerHTML = !read ? "Reading GOES" : circles.length ? `<b>${n}</b> burning at ${upTo()}, of <b>${circles.length}</b> GOES flagged as fire ${live ? "since " + clockText(watch.from) : "in these 24 hours"}` : "GOES sees no fires in these hours";
@@ -198,7 +201,19 @@ function pick() {
 let photo: Promise<ReturnType<typeof import("./ground").ground>> | null = null;
 let shownYear: number | null = null;
 const names = new Map<string, unknown>();
+/** The clock plays only far out. Up close it stops where it is, and goes on from there on the way back. */
+let close = false, resume = false;
+function rest() {
+  if (near() === close) return;
+  close = !close;
+  if (close) {
+    const go = playing || resume;
+    play(false);
+    resume = go;
+  } else if (resume) play(true);
+}
 function showGround() {
+  rest();
   const y = near() ? Math.min(2025, Math.max(2022, new Date(day.t0).getUTCFullYear() - 1)) : null;
   if (y === shownYear) return;
   shownYear = y;
@@ -227,33 +242,33 @@ function tellDry(f: Fire) {
     put(word, `On ${on}, drier than ${p}% of days at this time of year, 1991 to 2020. Worked out from weather, not seen by satellite`);
   }).catch(() => key === dryFor && put("Could not read it", "The gridMET server did not answer")), 500);
 }
-/** What became of it, in words. */
+/** What became of it over the 24 hours, and how it stands at the latest look, in words. */
 let told = "";
 function tell(t: number, f: Fire | undefined) {
   $("#one").hidden = !f;
   if (!f) return;
   tellDry(f);
-  const sd = sides(), v = sd && windAt(sd[sd[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${chosen} ${v?.map((x) => x.toFixed(1))}`;
+  const sd = sides(latest()), v = sd && windAt(sd[sd[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${chosen} ${v?.map((x) => x.toFixed(1))}`;
   if (key === told) return;
   told = key;
   $("#one h2").textContent = chosen !== null && f.px.has(chosen) ? "This fire" : "The fire nearest the center";
-  const hm = (x: number) => clockText(x, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }), first = f.seen[0]!.t, s = stateAt(f, t);
-  const back = Math.min(6, Math.floor((t - first) / HOUR)), was = stateAt(f, t - back * HOUR), [A, B] = [area(s.px), area(was.px)], x = A / B;
-  const miles = (k: number) => `${Math.max(1, Math.round(k * 0.386)).toLocaleString("en-US")} square miles`, ago = back === 1 ? "an hour ago" : `${back} hours ago`;
-  const times = x >= 1.95 ? `About ${x < 10 ? x.toFixed(1).replace(".0", "") : Math.round(x)} times larger than ${ago}` : `About ${Math.round((x - 1) * 100)}% larger than ${ago}`;
-  const [word, how] = !s.started ? ["Not started yet", `GOES first sees it at ${hm(first)}`]
-    : !s.burning ? ["Stopped, or hidden", `GOES last saw it at ${hm(s.u)}. Cloud or smoke can also hide a fire`]
-    : back < 1 ? ["Just started", `First seen at ${hm(first)}. ${miles(A)} of GOES pixels`]
-    : s.px.size - was.px.size >= 2 && x >= 1.3 ? ["Growing", `${times}. ${miles(A)} of GOES pixels`]
-    : was.px.size - s.px.size >= 2 && x <= 0.75 ? ["Quieter", `GOES sees ${Math.round(x * 100)}% as much burning as ${ago}. That means less heat, not a smaller fire`]
-    : ["Holding", `About the same as ${ago}. ${miles(A)} of GOES pixels`];
+  $(".asof").textContent = `As of ${upTo()}, ${clockText(end, { month: "long", day: "numeric", ...(live ? {} : { year: "numeric" }) })}`;
+  const date = (x: number) => clockText(x, { month: "long", day: "numeric" }), hm = (x: number) => clockText(x, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }) + (date(x) === date(end) ? "" : ` on ${date(x)}`), first = f.seen[0]!.t, s = stateAt(f, t);
+  const back = Math.min(6, Math.floor((t - first) / HOUR)), was = stateAt(f, t - back * HOUR), x = area(s.px) / area(was.px), ago = back === 1 ? "an hour ago" : `${back} hours ago`;
+  const [word, how] = !s.burning ? ["Not seen right now", `GOES last saw it at ${hm(s.u)}. It may have stopped, or cloud or smoke may be hiding it.`]
+    : back < 1 ? ["Just started", ""]
+    : s.px.size - was.px.size >= 2 && x >= 1.3 ? ["Growing", `More of it is burning than ${ago}.`]
+    : was.px.size - s.px.size >= 2 && x <= 0.75 ? ["Quieter", `Less of it is burning than ${ago}.`]
+    : ["Holding", `About as much is burning as ${ago}.`];
   $(".grow").textContent = word;
   $(".how").textContent = how;
-  // the middle of the burning part, against where it was; less than two pixels is not a move GOES can tell
-  const [p, q] = [middle(was.px), middle(s.px)], east = (q[0] - p[0]) * 111.2 * Math.cos((q[1] * Math.PI) / 180), north = (q[1] - p[1]) * 111.2, km = Math.hypot(east, north);
-  $(".moved").textContent = s.burning && back >= 1 && km >= 4 ? `The burning part moved ${Math.round(km * 0.621)} miles ${way(east, north)}` : "";
+  // from what the first hour of scans saw to everywhere seen by now; less than two pixels is not a move GOES can tell
+  const start = new Set(f.seen.filter((q) => q.t <= first + HOUR).flatMap((q) => q.px)), [A, B] = [start, f.px].map((k) => Math.max(1, Math.round(area(k) * 0.386))) as [number, number], n = (k: number) => k.toLocaleString("en-US");
+  const [p, q] = [middle(start), middle(f.px)], east = (q[0] - p[0]) * 111.2 * Math.cos((q[1] * Math.PI) / 180), north = (q[1] - p[1]) * 111.2;
+  const since = first < watch.from + HOUR ? `Already burning at ${hm(first)}, when this view begins.` : `First seen at ${hm(first)}.`;
+  $(".moved").textContent = `${since} ${f.px.size - start.size >= 2 ? `It has spread from ${n(A)} to ${n(B)} square miles${Math.hypot(east, north) >= 4 ? `, mostly to the ${way(east, north)}` : ""}.` : `It covers about ${n(B)} square miles and has hardly spread.`}`;
   $(".push").innerHTML = !v ? "Reading the wind" : mph < 4 ? "Nowhere much" : `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate(${Math.round((Math.atan2(v[0], v[1]) * 180) / Math.PI)}deg)"><path d="M12 21V4M5 11l7-7 7 7"/></svg>To the ${way(v[0], v[1])}`;
-  $(".blow").textContent = !v ? "" : `${mph < 4 ? "Light wind" : `Wind from the ${way(-v[0], -v[1])}`}, ${Math.round(mph)} mph${live && time() > end + HOUR / 2 ? ` at ${clockText(Math.round(time() / HOUR) * HOUR)}` : ""}`;
+  $(".blow").textContent = !v ? "" : `${mph < 4 ? "Light wind" : `Wind from the ${way(-v[0], -v[1])}`}, ${Math.round(mph)} mph`;
 }
 let whole: { key: string; fires: Fire[] } = { key: "", fires: [] };
 /** All fires of the stretch, only where the weather map reaches: the lower 48 and the edges of Canada and Mexico. */
@@ -262,8 +277,6 @@ const together = () => {
   return (whole.key === key ? whole : (whole = { key, fires: watch.fires().filter(inside) })).fires;
 };
 
-/** Where the loop ends. Beside a fire today that is now: GOES has nothing for the hours ahead, and the fire would stand still. */
-const loopEnd = () => (live && near() ? day.at : N - 1);
 let last = 0, beat = 0;
 function tick(now: number) {
   if (!playing) return;
@@ -271,7 +284,7 @@ function tick(now: number) {
   beat = requestAnimationFrame(tick);
   const dt = Math.max(0, Math.min(100, now - last)), k = Math.floor(pos + 1e-6);
   last = now;
-  if (pos >= loopEnd()) {
+  if (pos >= N - 1) {
     // rest on the last hour, then start again
     if ((hold += dt) > 900) (hold = 0), (pos = 0), void show();
     else return;
@@ -280,9 +293,11 @@ function tick(now: number) {
   void show();
 }
 function play(on: boolean) {
+  resume = on && near();
+  if (resume) return;
   if (on && !playing) {
     hold = 0;
-    if (pos >= loopEnd()) pos = 0;
+    if (pos >= N - 1) pos = 0;
     last = performance.now();
     cancelAnimationFrame(beat);
     beat = requestAnimationFrame(tick);

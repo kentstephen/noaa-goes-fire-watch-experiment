@@ -66,14 +66,14 @@ Fire records are from NIFC's WFIGS services.
 
 - **Color** is fire weather (the Fosberg index), worked out from HRRR temperature, humidity and wind on its 3 km grid. It
   plays hour by hour as one layer, with nothing drawn below 20. The wind is part of the index, so it is not drawn again.
-- **Yellow** is fire seen by GOES. Far out, a circle is bigger when the fire is hotter. Up close it is the satellite's own
-  pixels from the last two hours, dissolved into one outline, with everywhere seen on fire so far shaded.
+- **Yellow** is fire seen by GOES. Far out, a circle is bigger when the fire is hotter. Up close it is a still outline of
+  every GOES pixel seen on fire in the 24 hours, and a card says what the fire is doing as of the latest scan.
 - **How dry is it there?** The card compares the fire's place with its own past: gridMET's moisture of large dead logs on the
   day before the 24 hours, against 1991 to 2020 within a week of the same date. It is worked out from weather, not seen by
   satellite. In the Idaho tests fires came at somewhat drier than normal times (0.63 on 50 fires, 0.55 on 116; 0.5 = chance).
 - **The ground** shows up close, in place of fire weather: Earth Genome's cloud-free Sentinel-2 mosaic (CC BY 4.0) of the year
   before, so a burn on the map is not already in the picture. The open years are 2022 to 2025.
-- The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023.
+- The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023. It runs only far out.
 
 GOES pixels are 2 km wide or more, so an outline is rough, and the wind is a forecast that does not know about canyons or
 the fire's own wind. Not for emergency decisions. One day loads about 190 MB of weather and 10 to 30 MB of GOES scans.
