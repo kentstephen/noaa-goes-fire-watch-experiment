@@ -5,7 +5,7 @@ import * as maplibregl from "maplibre-gl";
 import mlWorker from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 import { CORNERS, fosbergCanvas, RAMP } from "./fosberg";
-import { area, cells, type Fire, outline, Watch } from "./goes";
+import { area, cells, type Fire, middle, outline, stateAt, Watch } from "./goes";
 import { windAt } from "./wind";
 import { cell, type WxAnswer, type WxAsk } from "./wx.worker";
 import WxWorker from "./wx.worker.ts?worker";
@@ -32,17 +32,17 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
     <div class="key"><span>Fire weather</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
-    <div class="sign"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter</span></div>
+    <div class="sign"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter. Faint is not burning at this hour</span></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
   </section>
   <div id="right">
     <div class="tools"><button id="home" class="btn glass" title="Whole country (H)" aria-label="Whole country">${icon('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>')}<kbd>H</kbd></button><button id="full" class="btn glass" title="Full screen (F)" aria-label="Full screen">${icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}<kbd>F</kbd></button></div>
     <section id="one" class="card glass" hidden>
-      <h2>The fire nearest the center</h2>
-      <div class="ask"><span>Is it growing?</span><b class="grow"></b><small class="how"></small></div>
+      <h2></h2>
+      <div class="ask"><span>Is it growing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
-      <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>GOES pixels on fire in the last 2 hours. The shaded part is everywhere it has seen fire so far</span></div>
+      <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>GOES pixels on fire over 2 hours, faint once it stops. The shaded part is everywhere it has burned so far</span></div>
       <p class="note">GOES pixels are 2 km wide or more, so this edge is rough. Not for emergency decisions.</p>
     </section>
   </div>
@@ -69,9 +69,9 @@ const ready = new Promise<void>((ok) => map.once("load", () => {
   // up close: the satellite's own pixels, dissolved
   const inn = (v: number) => ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 0, CLOSE, v] as unknown as number;
   map.addLayer({ id: "sofar", type: "fill", source: "sofar", minzoom: CLOSE - 0.5, paint: { "fill-color": YELLOW, "fill-opacity": inn(0.16), "fill-antialias": false } }, label);
-  map.addLayer({ id: "edge", type: "line", source: "edge", minzoom: CLOSE - 0.5, layout: { "line-join": "round" }, paint: { "line-color": YELLOW, "line-width": ["case", ["get", "main"], 3, 1.4], "line-opacity": inn(1) } }, label);
+  map.addLayer({ id: "edge", type: "line", source: "edge", minzoom: CLOSE - 0.5, layout: { "line-join": "round" }, paint: { "line-color": YELLOW, "line-width": ["case", ["get", "main"], 3, 1.4], "line-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 0, CLOSE, ["case", ["get", "burning"], 1, 0.45]] } }, label);
   // far out: a circle by heat
-  map.addLayer({ id: "circles", type: "circle", source: "circles", maxzoom: CLOSE, paint: { "circle-opacity": 0, "circle-radius": ["get", "r"], "circle-stroke-color": YELLOW, "circle-stroke-width": 1.7, "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 1, CLOSE, 0] } });
+  map.addLayer({ id: "circles", type: "circle", source: "circles", maxzoom: CLOSE, paint: { "circle-opacity": 0, "circle-radius": ["get", "r"], "circle-stroke-color": YELLOW, "circle-stroke-width": 1.7, "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, ["case", ["get", "burning"], 1, 0.4], CLOSE, 0] } });
   ok();
 }));
 
@@ -136,7 +136,7 @@ function sides(): [Frame, Frame, number] | null {
   const f = frames[a], g = frames[b];
   return f && g ? [f, g, b > a ? (pos - a) / (b - a) : 0] : f || g ? [(f ?? g)!, (f ?? g)!, 0] : null;
 }
-const line = (rings: [number, number][][], main: boolean) => ({ type: "Feature" as const, properties: { main }, geometry: { type: "MultiLineString" as const, coordinates: rings } });
+const line = (rings: [number, number][][], main: boolean, burning: boolean) => ({ type: "Feature" as const, properties: { main, burning }, geometry: { type: "MultiLineString" as const, coordinates: rings } });
 let drawn = "", circles: Fire[] = [];
 async function show() {
   clock();
@@ -150,23 +150,24 @@ async function show() {
   map.triggerRepaint();
   drawFires();
 }
-/** Fires for the clock, redone when it passes a half hour, when scans come in, or on crossing between far and close. */
+/**
+ * Fires for the clock, redone when it passes a half hour, when scans come in, or on crossing between far and close. Every
+ * fire of the 24 hours is on the map the whole time: bright while GOES sees it burning, faint before and after.
+ */
 function drawFires() {
   const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon}`;
   if (key !== drawn) {
     drawn = key;
     const set = (id: string, features: object[]) => (map.getSource(id) as maplibregl.GeoJSONSource).setData({ type: "FeatureCollection", features } as never);
-    // only where the weather map reaches: the lower 48 and the edges of Canada and Mexico
-    circles = watch.fires(t, 3).filter((f) => (([c, r]) => c >= 0 && r >= 0 && c < 1799 && r < 1059)(cell(f.lon, f.lat)));
-    set("circles", circles.map((f, i) => ({ type: "Feature", properties: { i, r: 3 + Math.min(13, Math.sqrt(f.heat) / 5) }, geometry: { type: "Point", coordinates: [f.lon, f.lat] } })));
+    circles = together();
+    const now = circles.map((x) => stateAt(x, t));
+    set("circles", circles.map((x, i) => ({ type: "Feature", properties: { i, burning: now[i]!.burning, r: 3 + Math.min(13, Math.sqrt(now[i]!.heat) / 5) }, geometry: { type: "Point", coordinates: [x.lon, x.lat] } })));
     if (near()) {
-      const px = [...watch.pixels(t, 2)], mine = (k: number) => !!f?.px.has(k);
-      // the fire the card is about has the heavier line
-      set("edge", [line(outline(new Set(px.filter((k) => !mine(k)))), false), line(outline(new Set(px.filter(mine))), true)]);
-      set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(watch.pixels(t, 99)) } }]);
+      set("edge", circles.map((x, i) => line(outline(now[i]!.px), x === f, now[i]!.burning)));
+      set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(new Set(circles.flatMap((x) => x.seen.filter((s) => s.t <= t).flatMap((s) => s.px)))) } }]);
     }
-    const n = circles.length, read = watch.scans[0].length + watch.scans[1].length;
-    $(".fires").innerHTML = !read ? "Reading GOES" : n ? `<b>${n}</b> ${n === 1 ? "place" : "places"} GOES flagged as fire, 3 hours to ${upTo()}` : `GOES sees no fires, 3 hours to ${upTo()}`;
+    const n = now.filter((s) => s.burning).length, read = watch.scans[0].length + watch.scans[1].length;
+    $(".fires").innerHTML = !read ? "Reading GOES" : circles.length ? `<b>${n}</b> burning at ${upTo()}, of <b>${circles.length}</b> GOES flagged as fire ${live ? "since " + clockText(watch.from) : "in these 24 hours"}` : "GOES sees no fires in these hours";
   }
   tell(t, f);
 }
@@ -181,41 +182,47 @@ function clock() {
 
 const WAYS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
 const way = (x: number, y: number) => WAYS[Math.round((Math.atan2(x, y) * 4) / Math.PI + 8) % 8]!;
-/** The fire nearest the middle of the view. One fire over the whole stretch, so its pixels can be set against earlier ones. */
+/** The fire clicked, by one of its pixels, since fires are regrouped as scans come in. */
+let chosen: number | null = null;
+/** The fire the card is about: the one clicked while it is in view, else the one nearest the middle. */
 function pick() {
   if (!near()) return undefined;
   const c = map.getCenter(), b = map.getBounds(), far = (f: Fire) => Math.hypot((f.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180), f.lat - c.lat);
-  return together().filter((f) => b.contains([f.lon, f.lat])).sort((p, q) => far(p) - far(q))[0];
+  const all = together().filter((f) => b.contains([f.lon, f.lat]));
+  return all.find((f) => chosen !== null && f.px.has(chosen)) ?? all.sort((p, q) => far(p) - far(q))[0];
 }
-/** The answers about it, in words. */
+/** What became of it, in words. */
 let told = "";
 function tell(t: number, f: Fire | undefined) {
-  const box = $("#one");
-  box.hidden = !f;
+  $("#one").hidden = !f;
   if (!f) return;
-  const near = sides(), v = near && windAt(near[near[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${v?.map((x) => x.toFixed(1))}`;
+  const sd = sides(), v = sd && windAt(sd[sd[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${chosen} ${v?.map((x) => x.toFixed(1))}`;
   if (key === told) return;
   told = key;
-  const at = (u: number) => new Set([...watch.pixels(u, 2)].filter((p) => f.px.has(p))), sat = +(f.lon > -105);
-  const first = watch.scans[sat]!.find((s) => [...s.px.keys()].some((p) => f.px.has(p)))!.t, now = at(t), start = watch.scans[sat]![0]!.t;
-  const back = Math.min(6, Math.floor((t - Math.max(first, start)) / HOUR)), was = at(t - back * HOUR), [A, B] = [area(now), area(was)], x = A / B, miles = `${Math.max(1, Math.round(A * 0.386)).toLocaleString("en-US")} square miles of GOES pixels`;
-  const ago = back === 1 ? "an hour ago" : `${back} hours ago`, times = x >= 1.95 ? `About ${x < 10 ? x.toFixed(1).replace(".0", "") : Math.round(x)} times larger than ${ago}` : `About ${Math.round((x - 1) * 100)}% larger than ${ago}`;
-  const [word, how] = t < first ? ["Not seen yet", `GOES first flags it at ${clockText(first, { hour: "numeric", minute: "2-digit", timeZoneName: "short" })}`]
-    : !now.size ? ["Not seen right now", "Cloud or smoke can hide a fire, or it has died down"]
-    : back < 1 ? ["Just appeared", `First flagged ${clockText(first, { hour: "numeric", minute: "2-digit", timeZoneName: "short" })}. ${miles}`]
-    : !was.size ? ["Back in view", `Not seen ${ago}. ${miles}`]
-    : now.size - was.size >= 2 && x >= 1.3 ? ["Growing", `${times}. ${miles}`]
-    : was.size - now.size >= 2 && x <= 0.75 ? ["Quieter", `GOES sees ${Math.round(x * 100)}% as much burning as ${ago}. That means less heat, not a smaller fire. ${miles}`]
-    : ["Holding", `About the same as ${ago}. ${miles}`];
+  $("#one h2").textContent = chosen !== null && f.px.has(chosen) ? "This fire" : "The fire nearest the center";
+  const hm = (x: number) => clockText(x, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }), first = f.seen[0]!.t, s = stateAt(f, t);
+  const back = Math.min(6, Math.floor((t - first) / HOUR)), was = stateAt(f, t - back * HOUR), [A, B] = [area(s.px), area(was.px)], x = A / B;
+  const miles = (k: number) => `${Math.max(1, Math.round(k * 0.386)).toLocaleString("en-US")} square miles`, ago = back === 1 ? "an hour ago" : `${back} hours ago`;
+  const times = x >= 1.95 ? `About ${x < 10 ? x.toFixed(1).replace(".0", "") : Math.round(x)} times larger than ${ago}` : `About ${Math.round((x - 1) * 100)}% larger than ${ago}`;
+  const [word, how] = !s.started ? ["Not started yet", `GOES first sees it at ${hm(first)}`]
+    : !s.burning ? ["Stopped, or hidden", `GOES last saw it at ${hm(s.u)}. Cloud or smoke can also hide a fire`]
+    : back < 1 ? ["Just started", `First seen at ${hm(first)}. ${miles(A)} of GOES pixels`]
+    : s.px.size - was.px.size >= 2 && x >= 1.3 ? ["Growing", `${times}. ${miles(A)} of GOES pixels`]
+    : was.px.size - s.px.size >= 2 && x <= 0.75 ? ["Quieter", `GOES sees ${Math.round(x * 100)}% as much burning as ${ago}. That means less heat, not a smaller fire`]
+    : ["Holding", `About the same as ${ago}. ${miles(A)} of GOES pixels`];
   $(".grow").textContent = word;
   $(".how").textContent = how;
+  // the middle of the burning part, against where it was; less than two pixels is not a move GOES can tell
+  const [p, q] = [middle(was.px), middle(s.px)], east = (q[0] - p[0]) * 111.2 * Math.cos((q[1] * Math.PI) / 180), north = (q[1] - p[1]) * 111.2, km = Math.hypot(east, north);
+  $(".moved").textContent = s.burning && back >= 1 && km >= 4 ? `The burning part moved ${Math.round(km * 0.621)} miles ${way(east, north)}` : "";
   $(".push").innerHTML = !v ? "Reading the wind" : mph < 4 ? "Nowhere much" : `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate(${Math.round((Math.atan2(v[0], v[1]) * 180) / Math.PI)}deg)"><path d="M12 21V4M5 11l7-7 7 7"/></svg>To the ${way(v[0], v[1])}`;
   $(".blow").textContent = !v ? "" : `${mph < 4 ? "Light wind" : `Wind from the ${way(-v[0], -v[1])}`}, ${Math.round(mph)} mph${live && time() > end + HOUR / 2 ? ` at ${clockText(Math.round(time() / HOUR) * HOUR)}` : ""}`;
 }
 let whole: { key: string; fires: Fire[] } = { key: "", fires: [] };
+/** All fires of the stretch, only where the weather map reaches: the lower 48 and the edges of Canada and Mexico. */
 const together = () => {
-  const key = `${turn} ${watch.version}`;
-  return (whole.key === key ? whole : (whole = { key, fires: watch.fires(end, 99, 2) })).fires;
+  const key = `${turn} ${watch.version}`, inside = (f: Fire) => (([c, r]) => c >= 0 && r >= 0 && c < 1799 && r < 1059)(cell(f.lon, f.lat));
+  return (whole.key === key ? whole : (whole = { key, fires: watch.fires().filter(inside) })).fires;
 };
 
 let last = 0;
@@ -224,9 +231,10 @@ function tick(now: number) {
   requestAnimationFrame(tick);
   const dt = Math.min(100, now - last), k = Math.floor(pos + 1e-6);
   last = now;
-  if (pos >= N - 1) {
+  // beside a fire today the loop ends at now: GOES has nothing for the hours ahead, and the fire would stand still
+  if (pos >= (live && near() ? day.at : N - 1)) {
     // rest on the last hour, then start again
-    if ((hold += dt) > 900) (hold = 0), (pos = 0);
+    if ((hold += dt) > 900) (hold = 0), (pos = 0), void show();
     else return;
   } else if ((frames[k] || missing.has(k)) && (frames[k + 1] || missing.has(k + 1))) pos = Math.min(N - 1, pos + dt / PACE[near() ? 1 : 0]);
   else return;
@@ -247,6 +255,7 @@ function go(d: Day, now = false) {
   watch.stop();
   frames.forEach((f) => f && art.drop(f.tex));
   missing.clear();
+  chosen = null;
   errors.clear();
   say("");
   [day, live, pos, hold, frames] = [d, now, d.at, 0, Array(N).fill(null)];
@@ -270,9 +279,17 @@ const today = () => go({ t0: Math.floor(Date.now() / HOUR) * HOUR - 12 * HOUR, a
 
 const hit = (p: maplibregl.Point) => (map.getLayer("circles") && map.getZoom() < CLOSE ? map.queryRenderedFeatures([[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]], { layers: ["circles"] })[0] : undefined);
 map.on("click", (e) => {
-  const f = circles[hit(e.point)?.properties.i as number];
-  if (f) map.flyTo({ center: [f.lon, f.lat], zoom: 9.6, duration: 2200 });
+  const f = near() ? circles.find((x) => cells(x.px).some(([q]) => inside(q!, e.lngLat.lng, e.lngLat.lat))) : circles[hit(e.point)?.properties.i as number];
+  if (!f) return;
+  chosen = f.px.values().next().value!;
+  if (near()) drawFires();
+  else map.flyTo({ center: [f.lon, f.lat], zoom: 9.6, duration: 2200 });
 });
+/** Whether a place is in a four-sided pixel. */
+const inside = (q: [number, number][], x: number, y: number) => {
+  const side = [0, 1, 2, 3].map((i) => Math.sign((q[i + 1]![0] - q[i]![0]) * (y - q[i]![1]) - (q[i + 1]![1] - q[i]![1]) * (x - q[i]![0])));
+  return side.every((v) => v >= 0) || side.every((v) => v <= 0);
+};
 map.on("mousemove", (e) => (map.getCanvas().style.cursor = hit(e.point) ? "pointer" : ""));
 map.on("moveend", () => {
   if (near()) scans();

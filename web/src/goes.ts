@@ -22,7 +22,10 @@ export function lonlat(sat: number, row: number, col: number): [number, number] 
 const code = (s: number, r: number, c: number) => (s * 2000 + r) * 4000 + c;
 const parts = (k: number): [number, number, number] => [Math.floor(k / 8e6), Math.floor((k % 8e6) / 4000), k % 4000];
 export type Scan = { t: number; px: Map<number, number> };
-export type Fire = { lon: number; lat: number; heat: number; px: Set<number> };
+/** One fire over the whole stretch: its middle, all its pixels, and what each scan that saw it saw, oldest first. */
+export type Fire = { lon: number; lat: number; px: Set<number>; seen: { t: number; heat: number; px: number[] }[] };
+/** A fire at one time. `u` is when it was last seen by then (or first seen, if it has not started). */
+export type State = { burning: boolean; started: boolean; u: number; heat: number; px: Set<number> };
 
 let calls = 0;
 const waiting = new Map<number, (a: ScanAnswer) => void>();
@@ -90,46 +93,38 @@ export class Watch {
       }
     }));
   }
-  /** Scans of the hours up to a time. */
-  before(sat: number, t: number, hours: number) {
-    return this.scans[sat]!.filter((s) => s.t <= t && s.t > t - hours * HOUR);
-  }
-  /** Pixels seen on fire in the hours up to a time, both satellites. */
-  pixels(t: number, hours: number) {
-    return new Set([0, 1].flatMap((s) => this.before(s, t, hours).flatMap((x) => [...x.px.keys()])));
-  }
-  /** Fires in the hours up to a time: pixels that touch (or sit within `gap`) are one. Heat is that of the hottest scan. */
-  fires(t: number, hours: number, gap = 1): Fire[] {
-    const left = this.pixels(t, hours), scans = [this.before(0, t, hours), this.before(1, t, hours)], out: Fire[] = [];
+  /** Every fire of the stretch. Pixels that touch, or have one pixel between them, are one fire. */
+  fires(): Fire[] {
+    const owner = new Map<number, Fire>(), left = new Set(this.scans.flat().flatMap((x) => [...x.px.keys()])), out: Fire[] = [];
     for (const k of left) {
-      const px = new Set<number>(), todo = [k];
+      const f: Fire = { lon: 0, lat: 0, px: new Set(), seen: [] }, todo = [k];
       left.delete(k);
       while (todo.length) {
         const q = todo.pop()!;
-        px.add(q);
-        for (let i = -gap; i <= gap; i++) for (let j = -gap; j <= gap; j++) if (left.delete(q + i * 4000 + j)) todo.push(q + i * 4000 + j);
+        f.px.add(q);
+        owner.set(q, f);
+        for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (left.delete(q + i * 4000 + j)) todo.push(q + i * 4000 + j);
       }
-      let heat = 0, w = 0, lon = 0, lat = 0;
-      const each = new Map<number, number>();
-      for (const s of scans[parts(k)[0]]!) {
-        let sum = 0;
-        for (const p of px) {
-          const v = s.px.get(p);
-          if (v === undefined) continue;
-          sum += v;
-          each.set(p, (each.get(p) ?? 0) + v + 1);
-        }
-        heat = Math.max(heat, sum);
-      }
-      for (const [p, v] of each) {
-        const [x, y] = lonlat(...parts(p));
-        (w += v), (lon += v * x), (lat += v * y);
-      }
-      out.push({ lon: lon / w, lat: lat / w, heat, px });
+      out.push(f);
     }
+    const weight = new Map<Fire, number>();
+    for (const scan of this.scans.flat()) for (const [k, heat] of scan.px) {
+      const f = owner.get(k)!, last = f.seen.at(-1), [x, y] = lonlat(...parts(k)), w = heat + 1;
+      if (last?.t === scan.t) (last.heat += heat), last.px.push(k);
+      else f.seen.push({ t: scan.t, heat, px: [k] });
+      (f.lon += w * x), (f.lat += w * y), weight.set(f, (weight.get(f) ?? 0) + w);
+    }
+    for (const f of out) (f.lon /= weight.get(f)!), (f.lat /= weight.get(f)!);
     return out;
   }
 }
+/** A fire as of a time: its pixels over the two hours up to when it was last seen, and its hottest scan in them. */
+export function stateAt(f: Fire, t: number): State {
+  const by = f.seen.filter((s) => s.t <= t), u = (by.at(-1) ?? f.seen[0]!).t, near = f.seen.filter((s) => s.t <= u && s.t > u - 2 * HOUR);
+  return { started: by.length > 0, burning: by.length > 0 && t - u <= 2 * HOUR, u, heat: Math.max(...near.map((s) => s.heat)), px: new Set(near.flatMap((s) => s.px)) };
+}
+/** The middle of a set of pixels. */
+export const middle = (px: Set<number>) => [...px].reduce(([x, y], k) => (([a, b]) => [x + a / px.size, y + b / px.size] as [number, number])(lonlat(...parts(k))), [0, 0] as [number, number]);
 
 const corners = (k: number) => (([s, r, c]) => ([[-0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0.5, -0.5]] as const).map(([i, j]) => lonlat(s, r + i, c + j)))(parts(k));
 export const cells = (px: Iterable<number>) => [...px].map((k) => ((q) => [[...q, q[0]!]])(corners(k)));
