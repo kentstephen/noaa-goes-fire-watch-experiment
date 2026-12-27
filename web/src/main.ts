@@ -259,7 +259,7 @@ function tellDry(f: Fire) {
     if (!d) return put("No record here", "It covers land in the lower 48 states");
     const p = Math.max(1, Math.min(99, Math.round(d.rank * 100))), on = new Date(d.day).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
     const word = p >= 90 ? "Much drier than normal" : p >= 75 ? "Drier than normal" : p >= 60 ? "A little drier than normal" : p > 40 ? "About normal" : p > 10 ? "Wetter than normal" : "Much wetter than normal";
-    put(word, `On ${on}, drier than ${p}% of days at this time of year, 1991 to 2020. Worked out from weather, not seen by satellite`);
+    put(word, `Drier than ${p}% of days at this time of year. Estimated from weather records (gridMET), ${on}.`);
   }).catch(() => key === dryFor && put("Could not read it", "The gridMET server did not answer")), 500);
 }
 /** What became of it over the 24 hours, and how it stands at the latest look, in words. */
