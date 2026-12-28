@@ -4,8 +4,8 @@ import { BOX, H, TOP, W } from "./wx.worker";
  * Fire weather as a picture that moves: each loaded hour is a texture of index values, and the values themselves are mixed
  * between two hours before they are colored, so the map changes smoothly.
  */
-/** Inferno from dark violet up to orange, brightness rising all the way; its yellow end is left to the fires. Runs from 0 to 80. */
-export const RAMP = ["#1b0c41", "#3b0f63", "#5c166e", "#7f1e6c", "#a22b62", "#c23b50", "#dc5039", "#ee6a24"];
+/** Bright violet through magenta to pale pink, brightness rising all the way; yellow is left to the fires. Runs from 0 to 80. */
+export const RAMP = ["#4a2bd0", "#6a35ea", "#9040f0", "#b64ff0", "#d964e4", "#f37fd0", "#ffa0c4", "#ffc6c8"];
 /** How solid it is drawn: every value shows, low ones faintly, full from FULL up. */
 const SOLID = 0.88, FULL = 32;
 /** The same colors and fading for the key. */
