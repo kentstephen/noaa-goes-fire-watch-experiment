@@ -152,6 +152,28 @@ export function stateAt(f: Fire, t: number): State {
   const by = f.seen.filter((s) => s.t <= t), u = (by.at(-1) ?? f.seen[0]!).t, near = f.seen.filter((s) => s.t <= u && s.t > u - 2 * HOUR);
   return { started: by.length > 0, burning: by.length > 0 && t - u <= 2 * HOUR, u, heat: Math.max(...near.map((s) => s.heat)), px: new Set(near.flatMap((s) => s.px)) };
 }
+/**
+ * How big and how bright a fire's circle is, every half hour from one time to another, evened out so it swells and slims
+ * instead of jumping: r from 3 up by heat, and back to 3 when it is not burning; on is 1 while burning, else 0.
+ */
+export function curve(f: Fire, from: number, to: number) {
+  const n = Math.ceil((to - from) / (HOUR / 2)) + 2, r = new Float32Array(n), on = new Float32Array(n);
+  for (let k = 0, i = 0, j = 0; k < n; k++) {
+    const t = from + (k * HOUR) / 2;
+    while (j < f.seen.length && f.seen[j]!.t <= t) j++;
+    while (i < j && f.seen[i]!.t < t - 2 * HOUR) i++;
+    let heat = 0;
+    for (let q = i; q < j; q++) heat = Math.max(heat, f.seen[q]!.heat);
+    r[k] = 3 + (j > i ? Math.min(13, Math.sqrt(heat) / 5) : 0);
+    on[k] = +(j > i);
+  }
+  const even = (a: Float32Array) => a.map((v, k) => (a[Math.max(0, k - 1)]! + 2 * v + a[Math.min(n - 1, k + 1)]!) / 4);
+  const R = even(even(r)), O = even(even(on));
+  return (t: number) => {
+    const x = Math.max(0, Math.min(n - 1.001, (t - from) / (HOUR / 2))), k = Math.floor(x), m = x - k;
+    return { r: R[k]! * (1 - m) + R[k + 1]! * m, on: O[k]! * (1 - m) + O[k + 1]! * m };
+  };
+}
 /** The middle of a set of pixels. */
 export const middle = (px: Set<number>) => [...px].reduce(([x, y], k) => (([a, b]) => [x + a / px.size, y + b / px.size] as [number, number])(lonlat(...parts(k))), [0, 0] as [number, number]);
 

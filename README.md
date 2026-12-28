@@ -78,7 +78,7 @@ and Earth Genome's Sentinel-2 mosaics. Every push to `main` publishes it.
   day before the 24 hours, against 1991 to 2020 within a week of the same date. It is worked out from weather, not seen by
   satellite. In the Idaho tests fires came at somewhat drier than normal times (0.63 on 50 fires, 0.55 on 116; 0.5 = chance).
 - **Up close the day is replayed once**, fire weather and the outline together, while the picture of the ground loads and the
-  card fills in. Then the picture lands and stays still. Replay on the card, or Space, runs it again.
+  card fills in. Then the picture lands and stays still. Replay on the card runs it again; Space pauses it.
 - **The ground** shows up close after the replay: Earth Genome's cloud-free Sentinel-2 mosaic (CC BY 4.0) of the year
   before, so a burn on the map is not already in the picture. The open years are 2022 to 2025.
 - The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023. It

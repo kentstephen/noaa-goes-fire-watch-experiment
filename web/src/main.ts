@@ -6,7 +6,7 @@ import mlWorker from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 import { dryness, early } from "./dry";
 import { CORNERS, fosbergCanvas, KEY } from "./fosberg";
-import { area, cells, type Fire, middle, outline, stateAt, Watch } from "./goes";
+import { curve, area, cells, type Fire, middle, outline, stateAt, Watch } from "./goes";
 import { windAt } from "./wind";
 import { cell, type WxAnswer, type WxAsk } from "./wx.worker";
 import WxWorker from "./wx.worker.ts?worker";
@@ -35,7 +35,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
     <div class="key"><span>Fire weather forecast</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
-    <div class="sign far"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter. Faint is not burning at this hour</span></div>
+    <div class="sign far"><svg width="46" height="18" fill="none" stroke="#ffe95c" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M3.7 7.2 36 1.7a7.4 7.4 0 1 1 0 14.6L3.7 10.8a1.8 1.8 0 0 1 0-3.6z"/></svg><span>Fire, bigger is hotter</span></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
   </section>
@@ -76,7 +76,7 @@ const ready = new Promise<void>((ok) => map.once("load", () => {
   map.addLayer({ id: "sofar", type: "fill", source: "sofar", minzoom: CLOSE - 0.5, paint: { "fill-color": YELLOW, "fill-opacity": inn(0.16), "fill-antialias": false } }, label);
   map.addLayer({ id: "edge", type: "line", source: "edge", minzoom: CLOSE - 0.5, layout: { "line-join": "round" }, paint: { "line-color": YELLOW, "line-width": ["case", ["get", "main"], 3, 1.4], "line-opacity": inn(1) } }, label);
   // far out: a circle by heat
-  map.addLayer({ id: "circles", type: "circle", source: "circles", maxzoom: CLOSE, paint: { "circle-opacity": 0, "circle-radius": ["get", "r"], "circle-stroke-color": YELLOW, "circle-stroke-width": 1.7, "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, ["case", ["get", "burning"], 1, 0.4], CLOSE, 0] } });
+  map.addLayer({ id: "circles", type: "circle", source: "circles", maxzoom: CLOSE, paint: { "circle-opacity": 0, "circle-radius": ["get", "r"], "circle-stroke-color": YELLOW, "circle-stroke-width": 1.7, "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, ["+", 0.4, ["*", 0.6, ["get", "on"]]], CLOSE, 0] } });
   ok();
 }));
 
@@ -183,7 +183,7 @@ async function show() {
 }
 /**
  * Fires for the clock, redone when it passes a half hour, when scans come in, or on crossing between far and close. Every
- * fire of the 24 hours is on the map the whole time. Far out it is bright while GOES sees it burning, faint before and
+ * fire of the 24 hours is on the map the whole time. Far out it swells with its heat, small and faint before and
  * after; up close it is one still outline of everywhere it has burned, and the card says the rest.
  */
 function drawFires() {
@@ -193,7 +193,6 @@ function drawFires() {
     const set = (id: string, features: object[]) => (map.getSource(id) as maplibregl.GeoJSONSource).setData({ type: "FeatureCollection", features } as never);
     circles = together();
     const now = circles.map((x) => stateAt(x, t));
-    set("circles", circles.map((x, i) => ({ type: "Feature", properties: { i, burning: now[i]!.burning, r: 3 + Math.min(13, Math.sqrt(now[i]!.heat) / 5) }, geometry: { type: "Point", coordinates: [x.lon, x.lat] } })));
     if (near()) {
       const upto = (x: Fire) => (reel === null ? x.px : new Set(x.seen.filter((q) => q.t <= t).flatMap((q) => q.px))), px = circles.map(upto);
       set("edge", circles.map((x, i) => line(outline(px[i]!), x === f)));
@@ -202,9 +201,21 @@ function drawFires() {
     const n = now.filter((s) => s.burning).length, read = watch.scans[0].length + watch.scans[1].length;
     $(".fires").innerHTML = !read ? "Reading GOES" : circles.length ? `<b>${n}</b> burning at ${upTo()}, of <b>${circles.length}</b> GOES flagged as fire ${live ? "since " + clockText(watch.from) : `in these ${N - 1} hours`}` : "GOES sees no fires in these hours";
   }
+  drawCircles();
   // the card always tells the latest, also while the day is replayed
   tell(near() ? end + HOUR / 2 : t, f);
   showGround();
+}
+
+/** The circles far out, sized anew for every frame of the clock. */
+let sizes: { key: string; at: ReturnType<typeof curve>[] } = { key: "", at: [] }, sized = "";
+function drawCircles() {
+  if (near()) return;
+  const key = `${turn} ${watch.version} ${N}`, t = seen(), now = `${key} ${t}`;
+  if (now === sized) return;
+  sized = now;
+  if (sizes.key !== key) sizes = { key, at: circles.map((x) => curve(x, watch.from, end)) };
+  (map.getSource("circles") as maplibregl.GeoJSONSource).setData({ type: "FeatureCollection", features: circles.map((x, i) => ({ type: "Feature", properties: { i, ...sizes.at[i]!(t) }, geometry: { type: "Point", coordinates: [x.lon, x.lat] } })) });
 }
 
 const clockText = (t: number, o: Intl.DateTimeFormatOptions = { hour: "numeric", timeZoneName: "short" }) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", ...o });
@@ -234,7 +245,12 @@ let photo: Promise<ReturnType<typeof import("./ground").ground>> | null = null;
  * Up close the day is replayed once, fire weather and the outline together on the dark map, while the picture loads out of
  * sight and the card fills in. Then the picture lands with the whole outline and stays. The clock plays only far out.
  */
-let close = false, started = 0, reelBeat = 0;
+let close = false, started = 0, reelBeat = 0, held = false;
+/** Pauses the replay where it is, or lets it go on. */
+function hush(on: boolean) {
+  held = on;
+  if (on) $("#replay").textContent = "Paused";
+}
 const STILL = ["interpolate", ["linear"], ["zoom"], 6, 1, CLOSE, 0.6, CLOSE + 0.8, 0], MOVING = ["interpolate", ["linear"], ["zoom"], 6, 1, 9.5, 0.75];
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function rest() {
@@ -252,6 +268,7 @@ function start() {
 function land() {
   cancelAnimationFrame(reelBeat);
   reel = null;
+  held = false;
   $("#replay").textContent = "Replay";
   map.setPaintProperty("fos", "raster-opacity", STILL as never);
   void show();
@@ -260,6 +277,7 @@ function replay() {
   if (calm.matches) return land();
   cancelAnimationFrame(reelBeat);
   reel = 0;
+  held = false;
   map.setPaintProperty("fos", "raster-opacity", MOVING as never);
   const pace = Math.min(300, 4500 / Math.max(1, latest())), n = turn;
   let was = 0, stuck = 0;
@@ -271,6 +289,7 @@ function replay() {
   const step = (now: number) => {
     if (n !== turn || reel === null) return;
     reelBeat = requestAnimationFrame(step);
+    if (held) return void (was = 0);
     const dt = was ? Math.max(0, Math.min(100, now - was)) : 0;
     was = now;
     if (map.isMoving() && reel === 0) return void ($("#replay").textContent = "Replaying");
@@ -393,7 +412,7 @@ function play(on: boolean) {
 function go(d: Day, now = false) {
   turn++;
   // a new day up close is replayed too
-  close = false;
+  close = held = false;
   reel = null;
   N = 25;
   watch.stop();
@@ -475,7 +494,7 @@ $("#full").onclick = full;
 $("#home").onclick = home;
 $("#play").onclick = () => play(!playing);
 $("#more").onclick = more;
-$("#replay").onclick = () => (reel === null ? replay() : land());
+$("#replay").onclick = () => (reel === null ? replay() : hush(!held));
 $("[data-now]").onclick = () => (home(), today());
 for (const b of document.querySelectorAll<HTMLElement>("[data-past]")) b.onclick = () => {
   const p = PAST[+b.dataset.past!]!;
@@ -503,6 +522,6 @@ for (const type of ["keydown", "keyup"] as const) addEventListener(type, (e) => 
   if (e.key !== " " || (e.target as HTMLElement).matches("input[type=date]")) return;
   e.preventDefault();
   e.stopPropagation();
-  if (type === "keydown" && !e.repeat && !(playing && performance.now() - started < 1200)) near() ? (reel === null ? replay() : land()) : play(!playing);
+  if (type === "keydown" && !e.repeat && !(playing && performance.now() - started < 1200)) near() ? (reel === null ? replay() : hush(!held)) : play(!playing);
 }, { capture: true });
 today();
