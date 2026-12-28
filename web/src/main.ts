@@ -116,6 +116,18 @@ function next(todo: number[]) {
   const at = todo.indexOf(latest()), first = Math.min(...todo.filter(key));
   return at >= 0 ? at : Number.isFinite(first) ? todo.indexOf(first) : todo.findIndex(soonest);
 }
+/** Where the next hour to read far out is in the list: every third or fourth hour first, so the clock can play the whole day by blending, then the ones between; always the soonest to come up. */
+function ahead(todo: number[]) {
+  const rank = (k: number) => (k === day.at || k === N - 1 || k % EVERY() === 0 ? 0 : N) + ((k - Math.floor(pos) + N) % N);
+  return todo.reduce((b, k, i) => (rank(k) < rank(todo[b]!) ? i : b), 0);
+}
+/** How far ahead the weather is in, counting gaps short enough to blend over. */
+function edge() {
+  const has = (k: number) => k >= N || frames[k] || missing.has(k);
+  let e = Math.floor(pos + 1e-6);
+  for (let k = e + 1; k <= e + EVERY() && k < N; k++) if (has(k)) e = k;
+  return e >= N - 1 ? Infinity : e;
+}
 /** Loads waiting for the map to go back out. */
 let waits: (() => void)[] = [];
 /** The hours to read, in order. On a phone every second one; the clock glides across the gaps. */
@@ -127,7 +139,7 @@ function wanted(hours: number[]) {
 async function fill(n: number, todo: number[]) {
   await Promise.all(wxs.map(async (w) => {
     while (todo.length && n === turn) {
-      const i = near() ? next(todo) : 0;
+      const i = near() ? next(todo) : ahead(todo);
       if (i < 0) {
         await new Promise<void>((ok) => waits.push(ok));
         continue;
@@ -384,14 +396,16 @@ function tick(now: number) {
   if (!playing) return;
   // a frame's time can be a little before the moment play was pressed, and the clock must never go below the first hour
   beat = requestAnimationFrame(tick);
-  const dt = Math.max(0, Math.min(100, now - last)), k = Math.floor(pos + 1e-6);
+  const dt = Math.max(0, Math.min(100, now - last));
   last = now;
   if (pos >= N - 1) {
     // rest on the last hour, then start again
     if ((hold += dt) > 900) (hold = 0), (pos = 0), void show();
     else return;
-  } else if ((frames[k] || missing.has(k)) && (frames[k + 1] || missing.has(k + 1))) pos = Math.min(N - 1, pos + dt / PACE[near() ? 1 : 0]);
-  else return void ($(".clock span").textContent = "Loading the next hour");
+  } else if (frames.some(Boolean)) {
+    // near the end of what is loaded it slows down, but it never stops for an hour that is not in
+    pos = Math.min(N - 1, pos + (dt / PACE[near() ? 1 : 0]) * Math.max(0.2, Math.min(1, (edge() - pos) / 2)));
+  } else return void ($(".clock span").textContent = "Loading");
   void show();
 }
 function play(on: boolean) {
