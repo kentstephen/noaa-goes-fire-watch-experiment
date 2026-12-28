@@ -30,6 +30,11 @@ GOES pixels are 2 km wide or more, so an outline is rough, and the wind is a for
 the fire's own wind. Not for emergency decisions. A day of the country loads about
 190 MB of weather (half that on a phone, and about a third if the map opens on a fire) and 10 to 30 MB of GOES scans.
 
+## Built with
+
+[deck.gl-raster](https://github.com/developmentseed/deck.gl-raster), [MapLibre](https://github.com/maplibre/maplibre-gl-js) and
+[jsfive](https://github.com/usnistgov/jsfive). Place names are from [Overture Maps](https://overturemaps.org).
+
 ## Running
 
     cd web && npm install && npm run dev
