@@ -77,7 +77,9 @@ input[type=date]:hover { border-color: rgba(255, 255, 255, .3); }
 .slide:focus, .slide:focus-visible { outline: none; }
 .slide:focus-visible::-webkit-slider-thumb { outline: 2px solid #56b4e9; outline-offset: 2px; }
 .slide:focus-visible::-moz-range-thumb { outline: 2px solid #56b4e9; outline-offset: 2px; }
-body.close .far, body.close #time { display: none; }
+body.close .far, body.close #time, body.photo .key { display: none; }
+.top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+#replay { flex: none; height: 28px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 body.close #credit { bottom: 8px; }
 .asof { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
 #more { flex: none; font-size: 12.5px; white-space: nowrap; }

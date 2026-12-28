@@ -4,8 +4,12 @@ import { BOX, H, TOP, W } from "./wx.worker";
  * Fire weather as a picture that moves: each loaded hour is a texture of index values, and the values themselves are mixed
  * between two hours before they are colored, so the map changes smoothly.
  */
-/** Inferno from dark violet up to orange, brightness rising all the way; its yellow end is left to the fires. Nothing is drawn below 20. */
+/** Inferno from dark violet up to orange, brightness rising all the way; its yellow end is left to the fires. Runs from 0 to 80. */
 export const RAMP = ["#1b0c41", "#3b0f63", "#5c166e", "#7f1e6c", "#a22b62", "#c23b50", "#dc5039", "#ee6a24"];
+/** How solid it is drawn: every value shows, low ones faintly, full from FULL up. */
+const SOLID = 0.88, FULL = 32;
+/** The same colors and fading for the key. */
+export const KEY = `linear-gradient(90deg, ${Array.from({ length: 17 }, (_, i) => `color-mix(in srgb, ${RAMP[Math.min(7, Math.floor((i / 16) * 7) + 1)]} ${Math.round((((i / 16) * 7) % 1 || +(i === 16)) * 100)}%, ${RAMP[Math.floor((i / 16) * 7)]})`).map((c, i) => `color-mix(in srgb, ${c} ${Math.round(Math.min(1, (i * 5) / FULL) * 100)}%, transparent)`).join(", ")})`;
 export const CORNERS: [[number, number], [number, number], [number, number], [number, number]] = [[BOX.w, BOX.n], [BOX.e, BOX.n], [BOX.e, BOX.s], [BOX.w, BOX.s]];
 
 const VERT = `#version 300 es
@@ -16,8 +20,8 @@ precision highp float;
 uniform sampler2D a, b; uniform float f; uniform vec3 ramp[8]; in vec2 uv; out vec4 o;
 void main() {
   float z = mix(texture(a, uv).r, texture(b, uv).r, f) * ${TOP}.;
-  float x = clamp((z - 10.) / 70., 0., 1.) * 7.; int i = int(min(x, 6.));
-  float w = .88 * smoothstep(19., 21., z);
+  float x = clamp(z / 80., 0., 1.) * 7.; int i = int(min(x, 6.));
+  float w = ${SOLID} * clamp(z / ${FULL}., 0., 1.);
   o = vec4(mix(ramp[i], ramp[i + 1], x - float(i)) * w, w);
 }`;
 

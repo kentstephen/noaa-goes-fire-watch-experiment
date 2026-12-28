@@ -64,6 +64,8 @@ export class Watch {
   private stopped = false;
   /** Loads under way, by satellite. */
   private busy = [0, 0];
+  /** Times of the hourly scans not in yet, by satellite, once they are listed. */
+  private open: [Set<number>?, Set<number>?] = [];
   constructor(readonly from: number, private to: number, private readonly changed: () => void) {}
   stop() {
     this.stopped = true;
@@ -71,6 +73,11 @@ export class Watch {
   /** Whether scans are still coming in from the satellite in charge of a place. */
   waiting(lon: number) {
     return this.busy[+(lon > SPLIT)]! > 0;
+  }
+  /** Whether hourly scans up to a time are still coming in for a place. */
+  waitingTo(lon: number, t: number) {
+    const open = this.open[+(lon > SPLIT)];
+    return !open || [...open].some((x) => x <= t);
   }
   /** Moves the end later; what is loaded stays. */
   extend(to: number) {
@@ -94,11 +101,13 @@ export class Watch {
       if (!slots.has(s) || k.t > slots.get(s)!.t) slots.set(s, k);
     }
     const late = (t: number) => (t > first ? 24 * HOUR + t - first : first - t), todo = [...slots.values()].filter((k) => !this.asked.has(k.url)).sort((a, b) => late(a.t) - late(b.t));
+    if (every === 60) this.open[sat] = new Set(todo.map((k) => k.t));
     await Promise.all(Array.from({ length: 6 }, async () => {
       for (let k = todo.shift(); k && !this.stopped; k = todo.shift()) {
         if (this.asked.has(k.url)) continue;
         this.asked.add(k.url);
         const a = await read(k.url);
+        this.open[sat]?.delete(k.t);
         if (this.stopped) return;
         if (a.error) {
           this.failed++;

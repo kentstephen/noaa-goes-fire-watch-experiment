@@ -185,19 +185,19 @@ function createS2(map: maplibregl.Map, onChange: () => void) {
   return { discover, layers };
 }
 
-/** The ground under the fires: `show(year)` while close, `show(null)` far out. */
+/** The ground under the fires: `show(year, true)` up close, `show(year, false)` to load it out of sight, `show(null)` far out. */
 export function ground(map: maplibregl.Map, beforeId: string) {
   const overlay = new MapLibreOverlay({ interleaved: true, layers: [] });
   map.addControl(overlay as unknown as maplibregl.IControl);
-  let year: number | null = null;
-  const draw = () => overlay.setProps({ layers: year === null ? [] : (s2.layers(year, true, beforeId) as never) });
+  let year: number | null = null, on = false;
+  const draw = () => overlay.setProps({ layers: year === null ? [] : (s2.layers(year, on, beforeId) as never) });
   const s2 = createS2(map, draw);
   map.on("moveend", () => year !== null && (s2.discover(year), draw()));
   return {
-    show(y: number | null) {
-      if (y === year) return;
-      year = y;
-      if (y !== null) s2.discover(y);
+    show(y: number | null, visible = true) {
+      if (y === year && visible === on) return;
+      if (y !== null && y !== year) s2.discover(y);
+      [year, on] = [y, visible];
       draw();
     },
   };

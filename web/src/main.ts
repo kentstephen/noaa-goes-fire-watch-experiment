@@ -4,8 +4,8 @@ import "./page.css";
 import * as maplibregl from "maplibre-gl";
 import mlWorker from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
-import { dryness } from "./dry";
-import { CORNERS, fosbergCanvas, RAMP } from "./fosberg";
+import { dryness, early } from "./dry";
+import { CORNERS, fosbergCanvas, KEY } from "./fosberg";
 import { area, cells, type Fire, middle, outline, stateAt, Watch } from "./goes";
 import { windAt } from "./wind";
 import { cell, type WxAnswer, type WxAsk } from "./wx.worker";
@@ -34,7 +34,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <h1>Fire watch</h1>
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
-    <div class="key far"><span>Fire weather forecast</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
+    <div class="key"><span>Fire weather forecast</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
     <div class="sign far"><svg width="58" height="22" fill="none" stroke="#ffe95c" stroke-width="1.7" aria-hidden="true"><circle cx="5" cy="11" r="3"/><circle cx="20" cy="11" r="6"/><circle cx="43" cy="11" r="9.5"/></svg><span>Fire. Bigger is hotter. Faint is not burning at this hour</span></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
@@ -42,7 +42,7 @@ document.body.insertAdjacentHTML("beforeend", `
   <div id="right">
     <div class="tools"><button id="home" class="btn glass" title="Whole country (H)" aria-label="Whole country">${icon('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>')}<kbd>H</kbd></button><button id="full" class="btn glass" title="Full screen (F)" aria-label="Full screen">${icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}<kbd>F</kbd></button></div>
     <section id="one" class="card glass" hidden>
-      <div><h2></h2><p class="asof"></p></div>
+      <div class="top"><div><h2></h2><p class="asof"></p></div><button id="replay" class="btn glass" title="Replay the day (Space)">Replay</button></div>
       <div class="ask"><span>What is it doing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
       <div class="ask"><span>How dry is it there?</span><b class="dry"></b><small class="than"></small></div>
@@ -57,7 +57,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <button id="more" class="btn glass" title="Add the next 24 hours">+24 hours</button>
   </section>
   <div id="credit"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; &copy; CARTO &copy; OpenStreetMap contributors</div>`);
-$("#main .key i").style.background = `linear-gradient(90deg, #1b0c4100, ${RAMP.slice(1).join(", ")})`;
+$("#main .key i").style.background = KEY;
 
 const BOUNDS: [number, number, number, number] = [-125, 24, -66.5, 50], padding = () => (innerWidth > 900 ? { left: 270, right: 20, top: 20, bottom: 70 } : 10);
 const map = new maplibregl.Map({ container: "map", style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json", bounds: BOUNDS, fitBoundsOptions: { padding: padding() }, attributionControl: false, hash: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 0, renderWorldCopies: false });
@@ -101,26 +101,39 @@ const say = (k: string, m = "") => {
   $(".err").textContent = [...errors.values()].join(" ");
 };
 const time = (p = pos) => day.t0 + p * HOUR;
-/** The time fires are shown for. Far out it is the clock's, never past what GOES has seen; up close there is no clock, only the latest. */
-const seen = () => (near() ? end : live && time() > end - HOUR ? end : Math.min(time(), end));
+/** The hour the close-up replay is at, or null when the picture is showing. */
+let reel: number | null = null;
+/** The time fires are shown for. Far out it is the clock's, never past what GOES has seen; up close the replay's, else the latest. */
+const seen = () => (near() ? (reel === null ? end : Math.min(end, time(reel))) : live && time() > end - HOUR ? end : Math.min(time(), end));
 const upTo = () => (live && seen() === end ? clockText(end, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : clockText(Math.round(seen() / HOUR) * HOUR));
 const near = () => map.getZoom() >= CLOSE - 0.25;
 
-/** What is still read up close: the latest hour, for its wind, and the next few on the clock, so it starts at once on the way out. */
-const soonest = (k: number) => k === latest() || (k >= pos - 1 && k <= pos + 7);
+/** Hours that are enough to replay a day up close; the ones between are blended. */
+const EVERY = () => (lift() ? 4 : 3), key = (k: number) => k === latest() || (k < latest() && k % EVERY() === 0);
+/** What is read up close: those, and the next few on the clock, so it starts at once on the way out. */
+const soonest = (k: number) => key(k) || (k >= pos - 1 && k <= pos + 4);
+/** Where the next hour to read up close is in the list: the latest, for the card, then the replay's in order, then the others. */
+function next(todo: number[]) {
+  const at = todo.indexOf(latest()), first = Math.min(...todo.filter(key));
+  return at >= 0 ? at : Number.isFinite(first) ? todo.indexOf(first) : todo.findIndex(soonest);
+}
 /** Loads waiting for the map to go back out. */
 let waits: (() => void)[] = [];
 /** The hours to read, in order. On a phone every second one; the clock glides across the gaps. */
 function wanted(hours: number[]) {
-  const all = [...new Set(hours)].filter((k) => !frames[k]), keep = (k: number) => !lift() || (k - day.at) % 2 === 0 || k === 0 || k === N - 1 || k === latest();
+  const all = [...new Set(hours)].filter((k) => !frames[k]), keep = (k: number) => !lift() || k % 2 === 0 || k === day.at || k === latest();
   for (const k of all) if (!keep(k)) missing.add(k);
   return all.filter(keep);
 }
 async function fill(n: number, todo: number[]) {
   await Promise.all(wxs.map(async (w) => {
-    for (let k = todo.shift(); k !== undefined && n === turn; k = todo.shift()) {
-      while (n === turn && near() && !soonest(k)) await new Promise<void>((ok) => waits.push(ok));
-      if (n !== turn) return;
+    while (todo.length && n === turn) {
+      const i = near() ? next(todo) : 0;
+      if (i < 0) {
+        await new Promise<void>((ok) => waits.push(ok));
+        continue;
+      }
+      const k = todo.splice(i, 1)[0]!;
       const a = await weather(w, time(k));
       if (n !== turn) return;
       if ("error" in a) missing.add(k), say("wx", `Some fire weather did not load: ${a.error}.`);
@@ -158,7 +171,7 @@ const line = (rings: [number, number][][], main: boolean) => ({ type: "Feature" 
 let drawn = "", circles: Fire[] = [];
 async function show() {
   clock();
-  const s = sides(pos);
+  const s = sides(near() && reel !== null ? reel : pos);
   await ready;
   if (s) art.draw(s[0].tex, s[1].tex, s[2]);
   else art.clear();
@@ -174,7 +187,7 @@ async function show() {
  * after; up close it is one still outline of everywhere it has burned, and the card says the rest.
  */
 function drawFires() {
-  const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon} ${N}`;
+  const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon} ${N} ${reel === null}`;
   if (key !== drawn) {
     drawn = key;
     const set = (id: string, features: object[]) => (map.getSource(id) as maplibregl.GeoJSONSource).setData({ type: "FeatureCollection", features } as never);
@@ -182,13 +195,15 @@ function drawFires() {
     const now = circles.map((x) => stateAt(x, t));
     set("circles", circles.map((x, i) => ({ type: "Feature", properties: { i, burning: now[i]!.burning, r: 3 + Math.min(13, Math.sqrt(now[i]!.heat) / 5) }, geometry: { type: "Point", coordinates: [x.lon, x.lat] } })));
     if (near()) {
-      set("edge", circles.map((x) => line(outline(x.px), x === f)));
-      set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(new Set(circles.flatMap((x) => [...x.px]))) } }]);
+      const upto = (x: Fire) => (reel === null ? x.px : new Set(x.seen.filter((q) => q.t <= t).flatMap((q) => q.px))), px = circles.map(upto);
+      set("edge", circles.map((x, i) => line(outline(px[i]!), x === f)));
+      set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(new Set(px.flatMap((q) => [...q]))) } }]);
     }
     const n = now.filter((s) => s.burning).length, read = watch.scans[0].length + watch.scans[1].length;
     $(".fires").innerHTML = !read ? "Reading GOES" : circles.length ? `<b>${n}</b> burning at ${upTo()}, of <b>${circles.length}</b> GOES flagged as fire ${live ? "since " + clockText(watch.from) : `in these ${N - 1} hours`}` : "GOES sees no fires in these hours";
   }
-  tell(t, f);
+  // the card always tells the latest, also while the day is replayed
+  tell(near() ? end + HOUR / 2 : t, f);
   showGround();
 }
 
@@ -215,34 +230,81 @@ function pick() {
 }
 /** Up close, the ground as it looked the whole year before, so a burn shown here is not already in the picture. The newest open mosaic is 2025's. */
 let photo: Promise<ReturnType<typeof import("./ground").ground>> | null = null;
-let shownYear: number | null = null;
-const names = new Map<string, unknown>();
-/** The clock plays only far out: it stops on the way in, and starts again on the way out. */
-let close = false, started = 0;
+/**
+ * Up close the day is replayed once, fire weather and the outline together on the dark map, while the picture loads out of
+ * sight and the card fills in. Then the picture lands with the whole outline and stays. The clock plays only far out.
+ */
+let close = false, started = 0, reelBeat = 0;
+const STILL = ["interpolate", ["linear"], ["zoom"], 6, 1, CLOSE, 0.6, CLOSE + 0.8, 0], MOVING = ["interpolate", ["linear"], ["zoom"], 6, 1, 9.5, 0.75];
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function rest() {
   if (near() === close) return;
   close = !close;
-  if (close) play(false);
-  else start();
+  if (close) play(false), replay();
+  else land(), start();
 }
 /** Starts the clock by itself, and notes when, so a Space pressed at that same moment does not stop it. */
 function start() {
   if (!playing) started = performance.now();
   play(true);
 }
+/** Ends the replay: the picture and the whole outline. */
+function land() {
+  cancelAnimationFrame(reelBeat);
+  reel = null;
+  $("#replay").textContent = "Replay";
+  map.setPaintProperty("fos", "raster-opacity", STILL as never);
+  void show();
+}
+function replay() {
+  if (calm.matches) return land();
+  cancelAnimationFrame(reelBeat);
+  reel = 0;
+  map.setPaintProperty("fos", "raster-opacity", MOVING as never);
+  const pace = Math.min(300, 4500 / Math.max(1, latest())), n = turn;
+  let was = 0, stuck = 0;
+  /** Whether the weather and the scans the replay needs next are in; it runs while the rest of the day loads. */
+  const has = (p: number) => {
+    const to = Math.min(latest(), (Math.floor(p / EVERY()) + 1) * EVERY());
+    return frames.every((f, k) => k > to || !key(k) || f || missing.has(k)) && !watch.waitingTo(map.getCenter().lng, time(p + 1));
+  };
+  const step = (now: number) => {
+    if (n !== turn || reel === null) return;
+    reelBeat = requestAnimationFrame(step);
+    const dt = was ? Math.max(0, Math.min(100, now - was)) : 0;
+    was = now;
+    if (map.isMoving() && reel === 0) return void ($("#replay").textContent = "Replaying");
+    if (!has(reel)) {
+      $("#replay").textContent = "Loading";
+      // not forever: after 15 seconds without the next hour the picture lands anyway
+      if ((stuck += dt) > 15_000) land();
+      return;
+    }
+    stuck = 0;
+    reel += dt / pace;
+    if (reel >= latest()) return land();
+    $("#replay").textContent = clockText(Math.round(time(reel) / HOUR) * HOUR);
+    void show();
+  };
+  reelBeat = requestAnimationFrame(step);
+  void show();
+}
+let shownYear: number | null = null, shownPhoto = false;
+const names = new Map<string, unknown>();
 function showGround() {
   rest();
-  const y = near() ? Math.min(2025, Math.max(2022, new Date(day.t0).getUTCFullYear() - 1)) : null;
-  if (y === shownYear) return;
-  shownYear = y;
+  const y = near() ? Math.min(2025, Math.max(2022, new Date(day.t0).getUTCFullYear() - 1)) : null, on = !!y && reel === null;
+  if (y === shownYear && on === shownPhoto) return;
+  [shownYear, shownPhoto] = [y, on];
   document.body.classList.toggle("close", !!y);
+  document.body.classList.toggle("photo", on);
   // place names are dim gray for the dark map; over the picture they need to be light
   for (const l of map.getStyle().layers) if (l.type === "symbol") {
     if (!names.has(l.id)) names.set(l.id, map.getPaintProperty(l.id, "text-color"));
-    map.setPaintProperty(l.id, "text-color", y ? "#e6e9ec" : (names.get(l.id) as string));
+    map.setPaintProperty(l.id, "text-color", on ? "#e6e9ec" : (names.get(l.id) as string));
   }
-  $("#photo").textContent = y ? `Ground: how it looked in ${y}. Sentinel-2 mosaic by Earth Genome, CC BY 4.0. ` : "";
-  if (y || photo) (photo ??= import("./ground").then((g) => g.ground(map, "sofar"))).then((g) => g.show(shownYear)).catch(() => ((photo = null), say("ground", "The satellite picture did not load.")));
+  $("#photo").textContent = on ? `Ground: how it looked in ${y}. Sentinel-2 mosaic by Earth Genome, CC BY 4.0. ` : "";
+  if (y || photo) (photo ??= import("./ground").then((g) => g.ground(map, "sofar"))).then((g) => g.show(shownYear, shownPhoto)).catch(() => ((photo = null), say("ground", "The satellite picture did not load.")));
 }
 /** How dry the fire's place was on the day before the 24 hours, so nothing from the fire is in it. Asked once a fire has stayed on the card a moment. */
 let dryFor = "", dryWait = 0;
@@ -252,7 +314,7 @@ function tellDry(f: Fire) {
   clearTimeout(dryWait);
   put("Reading the record");
   // the middle of the fire shifts while scans come in
-  if (watch.waiting(f.lon)) return void (dryFor = "");
+  if (watch.waiting(f.lon)) return void ((dryFor = ""), early(f.lon, f.lat));
   dryFor = key;
   dryWait = window.setTimeout(() => dryness(f.lon, f.lat, day.t0).then((d) => {
     if (key !== dryFor) return;
@@ -268,14 +330,16 @@ function tell(t: number, f: Fire | undefined) {
   $("#one").hidden = !f;
   if (!f) return;
   tellDry(f);
-  const sd = sides(latest()), v = sd && windAt(sd[sd[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, key = `${drawn} ${f.lon} ${chosen} ${v?.map((x) => x.toFixed(1))}`;
+  const sd = sides(latest()), v = sd && windAt(sd[sd[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, partial = watch.waiting(f.lon) && watch.waitingTo(f.lon, end), key = `${drawn} ${f.lon} ${chosen} ${partial} ${v?.map((x) => x.toFixed(1))}`;
   if (key === told) return;
   told = key;
   $("#one h2").textContent = chosen !== null && f.px.has(chosen) ? "This fire" : "The fire nearest the center";
-  $(".asof").textContent = `As of ${upTo()}, ${clockText(end, { month: "long", day: "numeric", ...(live ? {} : { year: "numeric" }) })}`;
+  $(".asof").textContent = `As of ${live ? clockText(end, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : clockText(end)}, ${clockText(end, { month: "long", day: "numeric", ...(live ? {} : { year: "numeric" }) })}`;
   const date = (x: number) => clockText(x, { month: "long", day: "numeric" }), hm = (x: number) => clockText(x, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }) + (date(x) === date(end) ? "" : ` on ${date(x)}`), first = f.seen[0]!.t, s = stateAt(f, t);
   const back = Math.min(6, Math.floor((t - first) / HOUR)), was = stateAt(f, t - back * HOUR), x = area(s.px) / area(was.px), ago = back === 1 ? "an hour ago" : `${back} hours ago`;
-  const [word, how] = !s.burning ? ["Not seen right now", `GOES last saw it at ${hm(s.u)}. It may have stopped, or cloud or smoke may be hiding it.`]
+  // with scans still missing, any answer could be wrong
+  const [word, how] = partial ? ["Reading the scans", ""]
+    : !s.burning ? ["Not seen right now", `GOES last saw it at ${hm(s.u)}. It may have stopped, or cloud or smoke may be hiding it.`]
     : back < 1 ? ["Just started", ""]
     : s.px.size - was.px.size >= 2 && x >= 1.3 ? ["Growing", `More of it is burning than ${ago}.`]
     : was.px.size - s.px.size >= 2 && x <= 0.75 ? ["Quieter", `Less of it is burning than ${ago}.`]
@@ -286,7 +350,7 @@ function tell(t: number, f: Fire | undefined) {
   const start = new Set(f.seen.filter((q) => q.t <= first + HOUR).flatMap((q) => q.px)), [A, B] = [start, f.px].map((k) => Math.max(1, Math.round(area(k) * 0.386))) as [number, number], n = (k: number) => k.toLocaleString("en-US");
   const [p, q] = [middle(start), middle(f.px)], east = (q[0] - p[0]) * 111.2 * Math.cos((q[1] * Math.PI) / 180), north = (q[1] - p[1]) * 111.2;
   const since = first < watch.from + HOUR ? `Already burning at ${hm(first)}, when this view begins.` : `First seen at ${hm(first)}.`;
-  $(".moved").textContent = `${since} ${f.px.size - start.size >= 2 ? `It has spread from ${n(A)} to ${n(B)} square miles${Math.hypot(east, north) >= 4 ? `, mostly to the ${way(east, north)}` : ""}.` : `It covers about ${n(B)} square miles and has hardly spread.`}`;
+  $(".moved").textContent = partial ? "" : `${since} ${f.px.size - start.size >= 2 ? `It has spread from ${n(A)} to ${n(B)} square miles${Math.hypot(east, north) >= 4 ? `, mostly to the ${way(east, north)}` : ""}.` : `It covers about ${n(B)} square miles and has hardly spread.`}`;
   $(".push").innerHTML = !v ? "Reading the wind" : mph < 4 ? "Nowhere much" : `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate(${Math.round((Math.atan2(v[0], v[1]) * 180) / Math.PI)}deg)"><path d="M12 21V4M5 11l7-7 7 7"/></svg>To the ${way(v[0], v[1])}`;
   $(".blow").textContent = !v ? "" : `${mph < 4 ? "Light wind" : `Wind from the ${way(-v[0], -v[1])}`}, ${Math.round(mph)} mph`;
 }
@@ -328,6 +392,9 @@ function play(on: boolean) {
 
 function go(d: Day, now = false) {
   turn++;
+  // a new day up close is replayed too
+  close = false;
+  reel = null;
   N = 25;
   watch.stop();
   frames.forEach((f) => f && art.drop(f.tex));
@@ -348,7 +415,7 @@ function go(d: Day, now = false) {
   void fill(turn, hours);
   scans();
   void show();
-  play(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+  play(!calm.matches);
 }
 /** Fits the bar and the words to the hours shown. */
 function span() {
@@ -408,6 +475,7 @@ $("#full").onclick = full;
 $("#home").onclick = home;
 $("#play").onclick = () => play(!playing);
 $("#more").onclick = more;
+$("#replay").onclick = () => (reel === null ? replay() : land());
 $("[data-now]").onclick = () => (home(), today());
 for (const b of document.querySelectorAll<HTMLElement>("[data-past]")) b.onclick = () => {
   const p = PAST[+b.dataset.past!]!;
@@ -435,6 +503,6 @@ for (const type of ["keydown", "keyup"] as const) addEventListener(type, (e) => 
   if (e.key !== " " || (e.target as HTMLElement).matches("input[type=date]")) return;
   e.preventDefault();
   e.stopPropagation();
-  if (type === "keydown" && !e.repeat && !(playing && performance.now() - started < 1200)) play(!playing);
+  if (type === "keydown" && !e.repeat && !(playing && performance.now() - started < 1200)) near() ? (reel === null ? replay() : land()) : play(!playing);
 }, { capture: true });
 today();

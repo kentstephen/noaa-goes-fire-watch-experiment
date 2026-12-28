@@ -70,14 +70,16 @@ Fire records are from NIFC's WFIGS services.
 and Earth Genome's Sentinel-2 mosaics. Every push to `main` publishes it.
 
 - **Color** is fire weather (the Fosberg index), worked out from HRRR temperature, humidity and wind on its 3 km grid. It
-  plays hour by hour as one layer, with nothing drawn below 20. The wind is part of the index, so it is not drawn again.
-- **Yellow** is fire seen by GOES. Far out, a circle is bigger when the fire is hotter. Up close it is a still outline of
+  plays hour by hour as one layer, with low values drawn faintly. The wind is part of the index, so it is not drawn again.
+- **Yellow** is fire seen by GOES. Far out, a circle is bigger when the fire is hotter. Up close it is an outline of
   every GOES pixel seen on fire in the hours shown, and a card says what the fire is doing as of the latest scan, how far it has spread and where the
   wind is pushing it.
 - **How dry is it there?** The card compares the fire's place with its own past: gridMET's moisture of large dead logs on the
   day before the 24 hours, against 1991 to 2020 within a week of the same date. It is worked out from weather, not seen by
   satellite. In the Idaho tests fires came at somewhat drier than normal times (0.63 on 50 fires, 0.55 on 116; 0.5 = chance).
-- **The ground** shows up close, in place of fire weather: Earth Genome's cloud-free Sentinel-2 mosaic (CC BY 4.0) of the year
+- **Up close the day is replayed once**, fire weather and the outline together, while the picture of the ground loads and the
+  card fills in. Then the picture lands and stays still. Replay on the card, or Space, runs it again.
+- **The ground** shows up close after the replay: Earth Genome's cloud-free Sentinel-2 mosaic (CC BY 4.0) of the year
   before, so a burn on the map is not already in the picture. The open years are 2022 to 2025.
 - The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023. It
   runs only far out. A button adds the next 24 hours: more forecast for today, the day after for a past one.
