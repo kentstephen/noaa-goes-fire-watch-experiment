@@ -12,6 +12,7 @@ and Earth Genome's Sentinel-2 mosaics. Every push to `main` publishes it.
   the Keetch-Byram index from a year of gridMET rain and heat), then multiplied by the share of the land that can burn
   (USGS Annual NLCD: nothing for water, towns and bare ground, about a third for crops). It plays hour by hour, with low
   values drawn faintly. Thin desert scrub counts as burnable, so deserts look brighter than they should.
+  Those two records stop at the border: southern Canada and northern Mexico show the plain Fosberg index.
 - **Yellow** is fire seen by GOES. Far out, a circle is bigger when the fire is hotter. Up close it is an outline of
   every GOES pixel seen on fire in the hours shown, and a card says what the fire is doing as of the latest scan, how far it has spread and where the
   wind is pushing it.
@@ -19,19 +20,20 @@ and Earth Genome's Sentinel-2 mosaics. Every push to `main` publishes it.
   the nearest one. It is worked out again as scans come in, so a fire that crosses a county line says so. The names are from
   Overture Maps' divisions, read a few map tiles at a time from the newest release.
 - **Is it drier than usual there?** One line on the card compares the fire's place with its own past: gridMET's moisture of large dead logs on the
-  day before the 24 hours, against 1991 to 2020 within a week of the same date. It is worked out from weather, not seen by
+  day before the first hour, against 1991 to 2020 within a week of the same date. It is worked out from weather, not seen by
   satellite.
 - **Up close the day is replayed once**, fire weather and the outline together, while the picture of the ground loads and the
   card fills in. Then the picture lands and stays still. Replay on the card runs it again; Space pauses it.
 - **The ground** shows up close after the replay: Earth Genome's cloud-free Sentinel-2 mosaic (CC BY 4.0) of the year
   before, so a burn on the map is not already in the picture. The open years are 2022 to 2025.
-- The clock plays 24 hours: from 12 hours ago to 12 hours ahead for today, or any past day since 2023. It
-  runs only far out. A button adds the next 24 hours: more forecast for today, the day after for a past one.
+- The clock plays 48 hours: from 12 hours ago to 36 hours ahead for today, or two days from any past day since 2023. It
+  starts as soon as the first hours are in, and runs only far out.
 - Keys: Space plays and pauses, H goes back to the whole country and plays, F is full screen.
 
 GOES pixels are 2 km wide or more, so an outline is rough, and the wind is a forecast that does not know about canyons or
-the fire's own wind. Not for emergency decisions. A day of the country loads about
-190 MB of weather (half that on a phone, and about a third if the map opens on a fire), 10 to 30 MB of GOES scans, 38 MB of rain and heat, and 9 MB of land cover.
+the fire's own wind. Not for emergency decisions. Two days of the
+country load about 380 MB of weather (half that on a phone, and about a third if the map opens on a fire), 20 to 60 MB of
+GOES scans, 38 MB of rain and heat, and 9 MB of land cover.
 
 ## Built with
 

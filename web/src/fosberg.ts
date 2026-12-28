@@ -19,9 +19,9 @@ in vec2 p; out vec2 uv;
 void main() { uv = vec2(p.x + 1., 1. - p.y) / 2.; gl_Position = vec4(p, 0., 1.); }`;
 const FRAG = `#version 300 es
 precision highp float;
-uniform sampler2D a, b, c; uniform float f; uniform vec3 ramp[8]; in vec2 uv; out vec4 o;
+uniform sampler2D a, b, c, d; uniform float f, g; uniform vec3 ramp[8]; in vec2 uv; out vec4 o;
 void main() {
-  float z = mix(texture(a, uv).r, texture(b, uv).r, f) * ${TOP}. * texture(c, uv).r * 2.;
+  float z = mix(texture(a, uv).r, texture(b, uv).r, f) * ${TOP}. * mix(texture(c, uv).r, texture(d, uv).r, g) * 2.;
   float x = clamp(z / 80., 0., 1.) * 7.; int i = int(min(x, 6.));
   float w = ${SOLID} * (z < ${LOW}. ? ${FAINT} * z / ${LOW}. : min(1., mix(${FAINT}, 1., (z - ${LOW}.) / ${FULL - LOW}.)));
   o = vec4(mix(ramp[i], ramp[i + 1], x - float(i)) * w, w);
@@ -48,8 +48,9 @@ export function fosbergCanvas() {
   gl.vertexAttribPointer(gl.getAttribLocation(pr, "p"), 2, gl.FLOAT, false, 0, 0);
   gl.uniform1i(gl.getUniformLocation(pr, "b"), 1);
   gl.uniform1i(gl.getUniformLocation(pr, "c"), 2);
+  gl.uniform1i(gl.getUniformLocation(pr, "d"), 3);
   gl.uniform3fv(gl.getUniformLocation(pr, "ramp"), RAMP.flatMap((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)));
-  const mix = gl.getUniformLocation(pr, "f");
+  const mix = gl.getUniformLocation(pr, "f"), turned = gl.getUniformLocation(pr, "g");
   return {
     canvas,
     texture(grid: Uint8Array) {
@@ -67,14 +68,17 @@ export function fosbergCanvas() {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     },
-    draw(a: WebGLTexture, b: WebGLTexture, f: number, land: WebGLTexture) {
+    draw(a: WebGLTexture, b: WebGLTexture, f: number, was: WebGLTexture, land: WebGLTexture, g: number) {
       gl.viewport(0, 0, W, H);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, a);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, b);
       gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, was);
+      gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, land);
+      gl.uniform1f(turned, g);
       gl.uniform1f(mix, f);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },

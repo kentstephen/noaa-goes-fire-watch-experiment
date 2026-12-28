@@ -66,7 +66,7 @@ export class Watch {
   private busy = [0, 0];
   /** Times of the hourly scans not in yet, by satellite, once they are listed. */
   private open: [Set<number>?, Set<number>?] = [];
-  constructor(readonly from: number, private to: number, private readonly changed: () => void) {}
+  constructor(readonly from: number, private readonly to: number, private readonly changed: () => void) {}
   stop() {
     this.stopped = true;
   }
@@ -78,11 +78,6 @@ export class Watch {
   waitingTo(lon: number, t: number) {
     const open = this.open[+(lon > SPLIT)];
     return !open || [...open].some((x) => x <= t);
-  }
-  /** Moves the end later; what is loaded stays. */
-  extend(to: number) {
-    this.to = to;
-    this.lists = [];
   }
   /** Scans every so many minutes, the ones nearest `first` before the others. */
   async load(sat: number, every: number, first: number) {

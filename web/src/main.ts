@@ -16,15 +16,15 @@ import LandWorker from "./land.worker.ts?worker";
 
 maplibregl.setWorkerUrl(mlWorker);
 const HOUR = 3_600_000, CLOSE = 7.5;
-/** Hours on the clock, both ends counted: 24 hours, or 48 once the next day is added. */
-let N = 25;
+/** Hours on the clock, both ends counted: two days. */
+const N = 49;
 /** Milliseconds an hour: quicker over the country, slower beside a fire. */
 const PACE = [300, 600] as const;
 const $ = <T extends HTMLElement = HTMLElement>(q: string) => document.querySelector<T>(q)!;
 const icon = (d: string) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const PLAY = icon('<path d="M7 5l12 7-12 7z" fill="currentColor"/>'), PAUSE = icon('<path d="M8 5v14M16 5v14"/>');
 
-/** A day to show: 24 hours from t0 (48 with the next day added), opening on hour `at`. Today runs from 12 hours ago to 12 hours ahead. */
+/** A day to show: 48 hours from t0. Today runs from 12 hours ago to 36 hours ahead. Hour `at` is now, or where a past day rests when nothing plays. */
 type Day = { t0: number; at: number };
 const PAST: (Day & { name: string; place: [number, number]; zoom: number })[] = [
   { name: "Park Fire", t0: Date.UTC(2024, 6, 24, 18), at: 3, place: [-121.75, 39.98], zoom: 9 },
@@ -49,7 +49,7 @@ document.body.insertAdjacentHTML("beforeend", `
       <div class="ask"><span>What is it doing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
       <div class="ask aside"><span>Is it drier than usual there?</span><b class="dry" title="Large dead logs against 1991 to 2020 at this time of year, estimated from weather records (gridMET)"></b></div>
-      <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>Everywhere GOES has seen it burn in these <i class="hrs">24</i> hours</span></div>
+      <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>Everywhere GOES has seen it burn in these ${N - 1} hours</span></div>
       <p class="note">GOES pixels are 2 km wide or more, so this edge is rough. Not for emergency decisions.</p>
     </section>
   </div>
@@ -57,7 +57,6 @@ document.body.insertAdjacentHTML("beforeend", `
     <button id="play" class="btn glass" title="Play (Space)" aria-label="Play">${PLAY}</button>
     <div class="clock"><b></b><span></span></div>
     <div class="rail"><input class="slide" type="range" min="0" max="${N - 1}" step="0.05" aria-label="Time"><em>now</em></div>
-    <button id="more" class="btn glass" title="Add the next 24 hours">+24 hours</button>
   </section>
   <div id="credit"><button id="about" aria-expanded="true" aria-controls="sources" aria-label="Data sources" title="Data sources">i</button><span id="sources"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; USGS NLCD &middot; Overture Maps &middot; &copy; CARTO &copy; OpenStreetMap contributors</span></div>`);
 $("#about").onclick = () => $("#about").setAttribute("aria-expanded", String(!($("#sources").hidden = !$("#sources").hidden)));
@@ -96,20 +95,29 @@ const weather = (w: Worker, valid: number) => new Promise<WxAnswer>((ok) => {
   w.postMessage({ id: calls, valid } satisfies WxAsk);
 });
 
-/** What the ground adds on the day shown: drought and what can burn. The weather waits for it, so the map never shows one without the other. */
+/** What the ground adds on the day shown: drought and what can burn. Land cover comes first and the clock starts on it; drought
+ * takes longer and is blended in when it lands. */
 const lands = new LandWorker();
-let under: { day: number; tex: WebGLTexture } | null = null;
+let under: { day: number; tex: WebGLTexture; was: WebGLTexture | null; from: number } | null = null;
 lands.onmessage = ({ data: a }: MessageEvent<LandAnswer>) => {
   if (a.id !== turn) return;
-  if (under) art.drop(under.tex);
-  under = { day: a.errors.length ? -1 : dayOf(), tex: art.texture(a.grid) };
+  if (under?.was) art.drop(under.was);
+  under = { day: a.done && !a.errors.length ? dayOf() : -1, tex: art.texture(a.grid), was: under?.tex ?? null, from: performance.now() };
+  if (under.was) requestAnimationFrame(blend);
   if (a.errors.length) say("land", a.errors.join(" "));
   void show();
 };
+const mixed = () => (under?.was ? Math.min(1, (performance.now() - under.from) / 900) : 1);
+function blend() {
+  if (!under?.was) return;
+  if (mixed() < 1) requestAnimationFrame(blend);
+  else art.drop(under.was), (under.was = null);
+  void show();
+}
 const dayOf = () => Math.floor(day.t0 / (24 * HOUR));
 function ground() {
   if (under?.day === dayOf()) return;
-  if (under) art.drop(under.tex);
+  if (under) for (const t of [under.tex, under.was]) t && art.drop(t);
   under = null;
   lands.postMessage({ id: turn, t: day.t0, small: innerWidth <= 660 } satisfies LandAsk);
 }
@@ -141,7 +149,7 @@ function next(todo: number[]) {
 }
 /** Where the next hour to read far out is in the list: every third or fourth hour first, so the clock can play the whole day by blending, then the ones between; always the soonest to come up. */
 function ahead(todo: number[]) {
-  const rank = (k: number) => (k === day.at || k === N - 1 || k % EVERY() === 0 ? 0 : N) + ((k - Math.floor(pos) + N) % N);
+  const rank = (k: number) => (k === N - 1 || k % EVERY() === 0 ? 0 : N) + ((k - Math.floor(pos) + N) % N);
   return todo.reduce((b, k, i) => (rank(k) < rank(todo[b]!) ? i : b), 0);
 }
 /** How far ahead the weather is in, counting gaps short enough to blend over. */
@@ -207,7 +215,7 @@ async function show() {
   clock();
   const s = sides(near() && reel !== null ? reel : pos);
   await ready;
-  if (s && under) art.draw(s[0].tex, s[1].tex, s[2], under.tex);
+  if (s && under) art.draw(s[0].tex, s[1].tex, s[2], under.was ?? under.tex, under.tex, mixed());
   else art.clear();
   const src = map.getSource("fos") as maplibregl.CanvasSource;
   src.play();
@@ -217,7 +225,7 @@ async function show() {
 }
 /**
  * Fires for the clock, redone when it passes a half hour, when scans come in, or on crossing between far and close. Every
- * fire of the 24 hours is on the map the whole time. Far out it swells with its heat, small and faint before and
+ * fire of the two days is on the map the whole time. Far out it swells with its heat, small and faint before and
  * after; up close it is one still outline of everywhere it has burned, and the card says the rest.
  */
 function drawFires() {
@@ -359,7 +367,7 @@ function showGround() {
   $("#photo").textContent = on ? `Ground: how it looked in ${y}. Sentinel-2 mosaic by Earth Genome, CC BY 4.0. ` : "";
   if (y || photo) (photo ??= import("./ground").then((g) => g.ground(map, "sofar"))).then((g) => g.show(shownYear, shownPhoto)).catch(() => ((photo = null), say("ground", "The satellite picture did not load.")));
 }
-/** How dry the fire's place was on the day before the 24 hours, so nothing from the fire is in it. Asked once a fire has stayed on the card a moment. */
+/** How dry the fire's place was on the day before the first hour, so nothing from the fire is in it. Asked once a fire has stayed on the card a moment. */
 let dryFor = "", dryWait = 0;
 function tellDry(f: Fire) {
   const key = `${turn} ${f.lon.toFixed(2)} ${f.lat.toFixed(2)}`, put = (a: string) => ($(".dry").textContent = a);
@@ -399,7 +407,7 @@ function tellPlace(f: Fire) {
   placeWait = window.setTimeout(() => import("./place").then((m) => m.place(centers(f.px))).then((p) => key === placeFor && put(...placeWords(p)))
     .catch(() => key === placeFor && put("Could not look it up", "The place names did not load.")), same ? 100 : 300);
 }
-/** What became of it over the 24 hours, and how it stands at the latest look, in words. */
+/** What became of it over the two days, and how it stands at the latest look, in words. */
 let told = "";
 function tell(t: number, f: Fire | undefined) {
   $("#one").hidden = !f;
@@ -444,7 +452,7 @@ function tick(now: number) {
   beat = requestAnimationFrame(tick);
   const dt = Math.max(0, Math.min(100, now - last));
   last = now;
-  if (frames.some(Boolean)) {
+  if (under && frames.some(Boolean)) {
     // near the end of what is loaded it slows down, but it never stops for an hour that is not in
     pos += (dt / PACE[near() ? 1 : 0]) * Math.max(0.2, Math.min(1, (edge() - pos) / 2));
     // round and round, with no rest at the end
@@ -470,15 +478,14 @@ function go(d: Day, now = false) {
   // a new day up close is replayed too
   close = held = false;
   reel = null;
-  N = 25;
   watch.stop();
   frames.forEach((f) => f && art.drop(f.tex));
   missing.clear();
   chosen = null;
   errors.clear();
   say("");
-  [day, live, pos, frames] = [d, now, d.at, Array(N).fill(null)];
-  end = now ? Date.now() : d.t0 + (N - 1) * HOUR;
+  [day, live, pos, frames] = [d, now, calm.matches ? d.at : 0, Array(N).fill(null)];
+  end = now ? Date.now() : Math.min(Date.now(), d.t0 + (N - 1) * HOUR);
   watch = new Watch(d.t0 - 3 * HOUR, end, () => drawFiresSoon());
   $<HTMLInputElement>("input[type=date]").value = new Date(time()).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
   document.querySelectorAll<HTMLElement>("[data-past]").forEach((b) => b.setAttribute("aria-pressed", String(!now && PAST[+b.dataset.past!]!.t0 === d.t0)));
@@ -496,22 +503,8 @@ function go(d: Day, now = false) {
 /** Fits the bar and the words to the hours shown. */
 function span() {
   $<HTMLInputElement>(".slide").max = String(N - 1);
-  $(".hrs").textContent = String(N - 1);
-  $("#more").hidden = N > 25;
   $(".rail em").hidden = !live;
   $(".rail em").style.left = `calc(7px + (100% - 14px) * ${day.at / (N - 1)})`;
-}
-/** Adds the next 24 hours: more forecast for today, the day after for a past one. Only the added hours are read. */
-function more() {
-  if (N > 25) return;
-  N = 49;
-  frames.push(...Array(24).fill(null));
-  if (!live) (end = Math.min(Date.now(), day.t0 + (N - 1) * HOUR)), watch.extend(end), scans();
-  span();
-  const hours = wanted([latest(), ...Array.from({ length: 24 }, (_, i) => 25 + i)]);
-  progress();
-  void fill(turn, hours);
-  start();
 }
 let soon = 0;
 const drawFiresSoon = () => {
@@ -550,7 +543,6 @@ map.on("zoom", () => {
 $("#full").onclick = full;
 $("#home").onclick = home;
 $("#play").onclick = () => play(!playing);
-$("#more").onclick = more;
 $("#replay").onclick = () => (reel === null ? replay() : hush(!held));
 $("[data-now]").onclick = () => (home(), today());
 for (const b of document.querySelectorAll<HTMLElement>("[data-past]")) b.onclick = () => {

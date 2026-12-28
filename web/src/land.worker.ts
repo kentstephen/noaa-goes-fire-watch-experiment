@@ -3,10 +3,11 @@ import { BOX, H, W } from "./wx.worker";
 
 /**
  * What the ground adds to the hour's fire weather, as one number to multiply it by, on the same web mercator grid:
- * drought (Goodrick's modified Fosberg, 0.72 to 2) times the share of the land that can burn (0 to 1).
+ * drought (Goodrick's modified Fosberg, 0.72 to 2) times the share of the land that can burn (0 to 1). Neither record reaches
+ * Canada or Mexico, so there it is 1, the plain fire weather, and drought fades to that past the border.
  */
 export type LandAsk = { id: number; t: number; small: boolean };
-export type LandAnswer = { id: number; grid: Uint8Array; errors: string[] };
+export type LandAnswer = { id: number; grid: Uint8Array; errors: string[]; done: boolean };
 /** A byte of the grid is this much. */
 export const UNIT = 2 / 255;
 
@@ -42,7 +43,7 @@ async function days(v: keyof typeof VARS, from: number): Promise<Float32Array> {
   return out;
 }
 /**
- * Keetch-Byram drought index, 0 (soaked) to 800, on the last day before t that is on record. The year is run twice, so it
+ * What drought does to the index, from the Keetch-Byram drought index, 0 (soaked) to 800, on the last day before t that is on record. The year is run twice, so it
  * starts from where a year like it ends and not from soaked ground.
  */
 async function drought(t: number): Promise<Float32Array> {
@@ -61,10 +62,10 @@ async function drought(t: number): Promise<Float32Array> {
       if (p > 0) q = Math.max(0, q - 100 * (Math.max(0, spell - 0.2) - Math.max(0, had - 0.2)));
       if (f > 50) q = Math.min(800, q + ((800 - q) * Math.max(0, 0.968 * Math.exp(0.0486 * f) - 8.3) * 1e-3) / slow);
     }
-    K[c] = q;
+    K[c] = 0.72 + 2e-6 * q * q;
   }
-  // past the coast and the borders, what is nearest carries on
-  for (let pass = 0; pass < 6; pass++) {
+  // past the coast and the borders, what is nearest carries on, fading to 1 over about 400 km
+  for (let pass = 0; pass < 14; pass++) {
     const was = K.slice();
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
       if (!Number.isNaN(was[r * COLS + c]!)) continue;
@@ -73,10 +74,10 @@ async function drought(t: number): Promise<Float32Array> {
         const v = was[y * COLS + x]!;
         if (!Number.isNaN(v)) (s += v), m++;
       }
-      if (m) K[r * COLS + c] = s / m;
+      if (m) K[r * COLS + c] = 1 + (s / m - 1) * (pass ? 0.8 : 1);
     }
   }
-  return K;
+  return K.map((v) => (Number.isNaN(v) ? 1 : v));
 }
 
 /** What can burn of each NLCD class: nothing in water, ice, towns and bare ground, some in crops (stubble does burn), the rest all of it. */
@@ -137,18 +138,24 @@ self.onmessage = async (ev: MessageEvent<LandAsk>) => {
   const mine = (left = new AbortController());
   const miss = (what: string) => () => (errors.push(what), null);
   // the year before, so a fire on the map has not already changed it
-  const [K, share] = await Promise.all([drought(t).catch(miss("Drought did not load.")), burnable(Math.min(LAST, new Date(t).getUTCFullYear() - 1), small).catch(miss("Land cover did not load."))]);
-  if (mine.signal.aborted) return;
+  const cover = burnable(Math.min(LAST, new Date(t).getUTCFullYear() - 1), small).catch(miss("Land cover did not load.")), dry = drought(t).catch(miss("Drought did not load."));
+  const post = (grid: Uint8Array, done: boolean) => mine.signal.aborted || (self as unknown as Worker).postMessage({ id, grid, errors, done } satisfies LandAnswer, [grid.buffer]);
+  const share = await cover;
+  post(together(share, null), false);
+  post(together(share, await dry), true);
+};
+/** Drought times what can burn, laid on the map's grid; whichever is missing counts as 1. */
+function together(share: Float32Array | null, K: Float32Array | null) {
   const grid = new Uint8Array(W * H);
   for (let j = 0; j < H; j++) {
     const y = Math.min(ROWS - 1.001, Math.max(0, ((49.4 - latAt(j)) * 24) / STEP)), r = Math.floor(y), v = y - r;
     for (let i = 0; i < W; i++) {
-      const s = share ? share[j * W + i]! : 1;
-      if (!(s > 0)) continue;
+      const have = share ? share[j * W + i]! : 1, s = Number.isNaN(have) ? 1 : have;
+      if (!s) continue;
       const x = Math.min(COLS - 1.001, Math.max(0, ((lonAt(i) + 124.76666667) * 24) / STEP)), c = Math.floor(x), u = x - c, k = r * COLS + c;
-      const q = K ? (K[k]! * (1 - u) + K[k + 1]! * u) * (1 - v) + (K[k + COLS]! * (1 - u) + K[k + COLS + 1]! * u) * v : NaN;
-      grid[j * W + i] = Math.min(255, Math.round((s * (Number.isNaN(q) ? 1 : 0.72 + 2e-6 * q * q)) / UNIT));
+      const q = K ? (K[k]! * (1 - u) + K[k + 1]! * u) * (1 - v) + (K[k + COLS]! * (1 - u) + K[k + COLS + 1]! * u) * v : 1;
+      grid[j * W + i] = Math.min(255, Math.round((s * q) / UNIT));
     }
   }
-  (self as unknown as Worker).postMessage({ id, grid, errors } satisfies LandAnswer, [grid.buffer]);
-};
+  return grid;
+}

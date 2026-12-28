@@ -100,8 +100,6 @@ body.close .far, body.close #time, body.photo .key { display: none; }
 #replay { flex: none; height: 28px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 body.close #credit { bottom: 8px; }
 .asof { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
-#more { flex: none; font-size: 12.5px; white-space: nowrap; }
-.hrs { font-style: normal; }
 /* a phone: the card lies along the bottom, short, with the fire above it */
 @media (max-width: 660px) {
   #full, #home kbd, #main .sign, #main .line, #one .sign { display: none; }
@@ -114,7 +112,6 @@ body.close #credit { bottom: 8px; }
   #one .note { font-size: 10.5px; }
   #time { gap: 9px; padding-right: 12px; }
   .clock { width: 106px; }
-  #more { padding: 0 7px; font-size: 11.5px; }
   #credit { font-size: 9.5px; line-height: 12px; }
   #sources { white-space: normal; }
 }
