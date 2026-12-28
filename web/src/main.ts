@@ -53,7 +53,7 @@ document.body.insertAdjacentHTML("beforeend", `
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
       <div class="ask aside"><span>Is it drier than usual there?</span><b class="dry" title="Water in large dead logs against the average for the date over every other year since 1991, estimated from weather records (gridMET)"></b><div id="logs"></div></div>
       <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>Everywhere GOES has seen it burn in these ${N - 1} hours</span></div>
-      <p class="note">GOES pixels are 2 km wide or more, so this edge is rough. Not for emergency decisions.</p>
+      <p class="note"><span>GOES pixels are 2 km wide or more, so this edge is rough.</span><span class="short">Rough edge: GOES pixels are 2 km or more.</span> Not for emergency decisions.</p>
     </section>
   </div>
   <section id="time" class="card glass">
@@ -244,7 +244,7 @@ async function show() {
 const partly = () => watch.waitingTo(map.getCenter().lng, end);
 /** Whether outlines are on the map. */
 let outlined = false, edged = "";
-/** The fires as they were when the replay began. */
+/** The fires as the hourly scans had them, kept while more come in or the replay runs. */
 let kept: { version: number; fires: Fire[] } | null = null;
 function drawFires() {
   // settled first, so what is drawn is for the right side of the crossing
@@ -258,12 +258,11 @@ function drawFires() {
     if (near()) {
       outlined = true;
       // the whole outline stays put; only what is inside it moves with the replay
-      // and it comes in one piece, once every hour's scan is in; if they are not all in when the map lands, what there is is
-      // drawn, so the map is never empty
-      const all = !flying || !partly();
-      // scans that come in during the replay wait for its end, or the outline would grow while it plays
-      if (reel === null) kept = null;
-      else if (!partly()) kept ??= { version: watch.version, fires: circles };
+      // and it comes in one piece, once every hour's scan is in, never bit by bit
+      const all = !partly();
+      // the half-hour scans that come after are added in one step, once they are all in and the replay is over
+      if (reel === null && !watch.waiting(map.getCenter().lng)) kept = null;
+      else if (all) kept ??= { version: watch.version, fires: circles };
       const whose = kept?.fires ?? (all ? circles : []), whole = `${turn} ${kept?.version ?? watch.version} ${flying} ${f?.lon} ${all}`;
       if (whole !== edged) {
         edged = whole;
@@ -301,6 +300,7 @@ function clock() {
   $(".clock b").textContent = clockText(t);
   $(".clock span").textContent = live ? (Math.abs(pos - day.at) < 0.5 ? "Now" : `${clockText(t, { weekday: "short", month: "short", day: "numeric" })}${ahead > 0 ? ", forecast" : ""}`) : clockText(t, { month: "short", day: "numeric", year: "numeric" });
   $<HTMLInputElement>(".slide").value = String(pos);
+  $(".rail").style.setProperty("--at", `calc(7px + (100% - 14px) * ${pos / (N - 1)})`);
 }
 
 const WAYS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
@@ -314,15 +314,23 @@ const covered = () => (phone() ? { left: 14, right: 14, top: 62, bottom: 284 } :
 /** How far the middle of the open part is from the middle of the window. */
 const shift = (): [number, number] => (({ left, right, top, bottom }) => [(left - right) / 2, (top - bottom) / 2])(covered());
 /** On the way to a fire or back out. The card waits for the landing, or it would tell of each fire passed on the way. */
-let flying = false;
+let flying = false, trip = 0;
 /** Leaving one day's fire for another: no picture is read for the place being left. */
 let leaving = false;
 function fly(go: () => void) {
+  trip++;
   // a flight still under way ends first, so its end is not taken for this one's
   map.stop();
   flying = true;
   $("#one").hidden = true;
   go();
+}
+/** Flies to a fire so that its whole outline is there on landing: on a slow line the map stays far out, with its fires, until the scans
+ * are nearly in. Dragging, zooming or going elsewhere calls it off. */
+async function flyTo(lon: number, ms: number, go: () => void) {
+  const mine = ++trip;
+  if (!near()) await watch.within(lon, ms - 700);
+  if (mine === trip) fly(go);
 }
 /** The fire the card is about: the one clicked while it is in view, else the one nearest the middle. */
 function pick() {
@@ -604,7 +612,7 @@ map.on("click", (e) => {
   if (!f) return;
   chosen = f.px.values().next().value!;
   if (near()) drawFires();
-  else (asked = true), scans(f.lon), void early(f.lon, f.lat), fly(() => map.flyTo({ center: [f.lon, f.lat], zoom: 9.6, offset: shift(), duration: 2200 }));
+  else (asked = true), scans(f.lon), void early(f.lon, f.lat), void flyTo(f.lon, 2200, () => map.flyTo({ center: [f.lon, f.lat], zoom: 9.6, offset: shift(), duration: 2200 }));
 });
 /** Whether a place is in a four-sided pixel. */
 const inside = (q: [number, number][], x: number, y: number) => {
@@ -618,7 +626,9 @@ map.on("mousemove", (e) => {
   if (!map.isMoving()) cursor("over", (over = !!hit(e.point, over ? 9 : 5)));
 });
 map.on("movestart", () => cursor("over", (over = false)));
-map.on("dragstart", () => (cursor("drag", true), (asked = false)));
+map.on("dragstart", () => (cursor("drag", true), (asked = false), trip++));
+map.on("wheel", () => trip++);
+map.on("touchstart", () => trip++);
 map.on("dragend", () => cursor("drag", false));
 map.on("moveend", () => {
   flying = leaving = false;
@@ -648,8 +658,9 @@ $("#replay").onclick = () => (reel === null ? replay() : hush(!held));
 $("[data-now]").onclick = () => (home(), today());
 for (const b of document.querySelectorAll<HTMLElement>("[data-past]")) b.onclick = () => {
   const p = PAST[+b.dataset.past!]!;
-  fly(() => map.fitBounds(p.box, { padding: covered(), duration: 2400 }));
-  go(p, false, p.card);
+  // from one fire to another there is nothing to wait over
+  if (near()) fly(() => map.fitBounds(p.box, { padding: covered(), duration: 2400 })), go(p, false, p.card);
+  else go(p, false, p.card), void flyTo(p.card[0], 2400, () => map.fitBounds(p.box, { padding: covered(), duration: 2400 }));
 };
 $<HTMLInputElement>(".slide").oninput = (e) => {
   play(false);

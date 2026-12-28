@@ -83,6 +83,15 @@ export class Watch {
     if (this.lead?.sat !== sat) this.lead = { sat, done: this.load(sat, 60).catch(failed) };
     return this.lead.done;
   }
+  /** Done when the hourly scans of a place will be in within so many milliseconds, at the pace they are coming; 15 seconds at most. */
+  async within(lon: number, ms: number) {
+    const sat = +(lon > SPLIT), from = performance.now(), had = this.scans[sat]!.length;
+    for (;;) {
+      const left = this.open[sat]?.size, got = this.scans[sat]!.length - had, spent = performance.now() - from;
+      if (this.stopped || left === 0 || spent > 15_000 || (left && got > 5 && (spent * left) / got < ms)) return;
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+  }
   /** Scans every so many minutes, the ones nearest `first` before the others. Without it, spread over the whole stretch, so the
    * outline is nearly whole after a few. */
   async load(sat: number, every: number, first?: number) {
