@@ -6,7 +6,8 @@ import mlWorker from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 import { dryness, early } from "./dry";
 import { CORNERS, fosbergCanvas, KEY } from "./fosberg";
-import { curve, area, cells, type Fire, middle, outline, stateAt, Watch } from "./goes";
+import { curve, area, cells, centers, type Fire, middle, outline, stateAt, Watch } from "./goes";
+import type { Place } from "./place";
 import { windAt } from "./wind";
 import { cell, type WxAnswer, type WxAsk } from "./wx.worker";
 import WxWorker from "./wx.worker.ts?worker";
@@ -42,6 +43,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="tools"><button id="home" class="btn glass" title="Whole country (H)" aria-label="Whole country">${icon('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>')}<kbd>H</kbd></button><button id="full" class="btn glass" title="Full screen (F)" aria-label="Full screen">${icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}<kbd>F</kbd></button></div>
     <section id="one" class="card glass" hidden>
       <div class="top"><div><h2></h2><p class="asof"></p></div><button id="replay" class="btn glass" title="Replay the day (Space)">Replay</button></div>
+      <div class="ask"><span>Where is it?</span><b class="place"></b><small class="by"></small></div>
       <div class="ask"><span>What is it doing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
       <div class="ask"><span>How dry is it there?</span><b class="dry"></b><small class="than"></small></div>
@@ -55,7 +57,8 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="rail"><input class="slide" type="range" min="0" max="${N - 1}" step="0.05" aria-label="Time"><em>now</em></div>
     <button id="more" class="btn glass" title="Add the next 24 hours">+24 hours</button>
   </section>
-  <div id="credit"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; &copy; CARTO &copy; OpenStreetMap contributors</div>`);
+  <div id="credit"><button id="about" aria-expanded="true" aria-controls="sources" aria-label="Data sources" title="Data sources">i</button><span id="sources"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; Overture Maps &middot; &copy; CARTO &copy; OpenStreetMap contributors</span></div>`);
+$("#about").onclick = () => $("#about").setAttribute("aria-expanded", String(!($("#sources").hidden = !$("#sources").hidden)));
 $("#main .key i").style.background = KEY;
 
 const BOUNDS: [number, number, number, number] = [-125, 24, -66.5, 50], padding = () => (innerWidth > 900 ? { left: 270, right: 20, top: 20, bottom: 70 } : 10);
@@ -354,11 +357,34 @@ function tellDry(f: Fire) {
     put(word, `Drier than ${p}% of days at this time of year. Estimated from weather records (gridMET), ${on}.`);
   }).catch(() => key === dryFor && put("Could not read it", "The gridMET server did not answer")), 500);
 }
+/** "A", "A and B", "A, B and C". */
+const list = (a: string[]) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
+function placeWords({ counties, states, towns, nearest }: Place): [string, string] {
+  const some = counties.slice(0, 3), more = counties.length - some.length, same = some.length > 1 && some.every((c) => c.endsWith(" County"));
+  const names = more ? [...some, `${more} more`] : same ? some.map((c) => c.slice(0, -7)) : some, title = list(names) + (same && !more ? " Counties" : "");
+  const miles = nearest && Math.round(nearest.miles);
+  const by = towns.length ? `In or near ${list(towns.slice(0, 3))}.` : !nearest ? "No town within 20 miles." : miles! < 2 ? `Next to ${nearest.name}.` : `About ${miles} miles ${way(nearest.east, nearest.north)} of ${nearest.name}.`;
+  return title ? [title, `${states.length ? `${list(states)}. ` : ""}${by}`] : [states.length ? list(states) : "Outside any county", by];
+}
+/** The names of where it is, worked out again as scans add pixels, so a fire that crosses a county line says so. */
+let placeFor = "", placeFire = new Set<number>(), placeWait = 0;
+function tellPlace(f: Fire) {
+  const key = `${turn} ${Math.min(...f.px)} ${f.px.size}`, put = (a: string, b = "") => (($(".place").textContent = a), ($(".by").textContent = b));
+  if (key === placeFor) return;
+  // the same fire with more pixels keeps its name until the new one is in
+  const same = placeFor.startsWith(`${turn} `) && [...placeFire].some((k) => f.px.has(k));
+  [placeFor, placeFire] = [key, new Set(f.px)];
+  if (!same) put("Finding the place");
+  clearTimeout(placeWait);
+  placeWait = window.setTimeout(() => import("./place").then((m) => m.place(centers(f.px))).then((p) => key === placeFor && put(...placeWords(p)))
+    .catch(() => key === placeFor && put("Could not look it up", "The place names did not load.")), same ? 100 : 300);
+}
 /** What became of it over the 24 hours, and how it stands at the latest look, in words. */
 let told = "";
 function tell(t: number, f: Fire | undefined) {
   $("#one").hidden = !f;
   if (!f) return;
+  tellPlace(f);
   tellDry(f);
   const sd = sides(latest()), v = sd && windAt(sd[sd[2] < 0.5 ? 0 : 1].wind, f.lon, f.lat), mph = v ? Math.hypot(...v) * 2.237 : 0, partial = watch.waiting(f.lon) && watch.waitingTo(f.lon, end), key = `${drawn} ${f.lon} ${chosen} ${partial} ${v?.map((x) => x.toFixed(1))}`;
   if (key === told) return;

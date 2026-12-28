@@ -174,6 +174,8 @@ export function curve(f: Fire, from: number, to: number) {
     return { r: R[k]! * (1 - m) + R[k + 1]! * m, on: O[k]! * (1 - m) + O[k + 1]! * m };
   };
 }
+/** The middle of each pixel. */
+export const centers = (px: Iterable<number>) => [...px].map((k) => lonlat(...parts(k)));
 /** The middle of a set of pixels. */
 export const middle = (px: Set<number>) => [...px].reduce(([x, y], k) => (([a, b]) => [x + a / px.size, y + b / px.size] as [number, number])(lonlat(...parts(k))), [0, 0] as [number, number]);
 

@@ -20,8 +20,11 @@
     "@luma.gl/core": "^9.4.3",
     "@luma.gl/engine": "^9.4.3",
     "@luma.gl/shadertools": "^9.4.2",
+    "@mapbox/vector-tile": "^3.0.0",
     "jsfive": "^0.4.2",
-    "maplibre-gl": "^6.23.1"
+    "maplibre-gl": "^6.23.1",
+    "pbf": "^5.2.1",
+    "pmtiles": "^4.5.0"
   },
   "devDependencies": {
     "typescript": "^7.1.2",
