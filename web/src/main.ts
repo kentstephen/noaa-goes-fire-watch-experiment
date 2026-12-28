@@ -11,6 +11,8 @@ import type { Place } from "./place";
 import { windAt } from "./wind";
 import { cell, type WxAnswer, type WxAsk } from "./wx.worker";
 import WxWorker from "./wx.worker.ts?worker";
+import type { LandAnswer, LandAsk } from "./land.worker";
+import LandWorker from "./land.worker.ts?worker";
 
 maplibregl.setWorkerUrl(mlWorker);
 const HOUR = 3_600_000, CLOSE = 7.5;
@@ -35,7 +37,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="name"><h1>Fire watch</h1><a href="https://github.com/kentstephen/noaa-goes-fire-watch-experiment" target="_blank" rel="noopener" title="Code on GitHub" aria-label="Code on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a></div>
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
-    <div class="key"><span>Fire weather forecast</span><i></i><div class="ends nums"><span>0</span><span>20</span><span>40</span><span>60</span><span>80+</span></div><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
+    <div class="key"><span>Fire weather on dry, burnable land</span><i></i><div class="ends nums"><span>0</span><span>20</span><span>40</span><span>60</span><span>80+</span></div><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
   </section>
@@ -46,7 +48,7 @@ document.body.insertAdjacentHTML("beforeend", `
       <div class="ask"><span>Where is it?</span><b class="place"></b><small class="by"></small></div>
       <div class="ask"><span>What is it doing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
-      <div class="ask"><span>How dry is it there?</span><b class="dry"></b><small class="than"></small></div>
+      <div class="ask aside"><span>Is it drier than usual there?</span><b class="dry" title="Large dead logs against 1991 to 2020 at this time of year, estimated from weather records (gridMET)"></b></div>
       <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>Everywhere GOES has seen it burn in these <i class="hrs">24</i> hours</span></div>
       <p class="note">GOES pixels are 2 km wide or more, so this edge is rough. Not for emergency decisions.</p>
     </section>
@@ -57,7 +59,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="rail"><input class="slide" type="range" min="0" max="${N - 1}" step="0.05" aria-label="Time"><em>now</em></div>
     <button id="more" class="btn glass" title="Add the next 24 hours">+24 hours</button>
   </section>
-  <div id="credit"><button id="about" aria-expanded="true" aria-controls="sources" aria-label="Data sources" title="Data sources">i</button><span id="sources"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; Overture Maps &middot; &copy; CARTO &copy; OpenStreetMap contributors</span></div>`);
+  <div id="credit"><button id="about" aria-expanded="true" aria-controls="sources" aria-label="Data sources" title="Data sources">i</button><span id="sources"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; USGS NLCD &middot; Overture Maps &middot; &copy; CARTO &copy; OpenStreetMap contributors</span></div>`);
 $("#about").onclick = () => $("#about").setAttribute("aria-expanded", String(!($("#sources").hidden = !$("#sources").hidden)));
 $("#main .key i").style.background = KEY;
 
@@ -93,6 +95,24 @@ const weather = (w: Worker, valid: number) => new Promise<WxAnswer>((ok) => {
   waiting.set(++calls, ok);
   w.postMessage({ id: calls, valid } satisfies WxAsk);
 });
+
+/** What the ground adds on the day shown: drought and what can burn. The weather waits for it, so the map never shows one without the other. */
+const lands = new LandWorker();
+let under: { day: number; tex: WebGLTexture } | null = null;
+lands.onmessage = ({ data: a }: MessageEvent<LandAnswer>) => {
+  if (a.id !== turn) return;
+  if (under) art.drop(under.tex);
+  under = { day: a.errors.length ? -1 : dayOf(), tex: art.texture(a.grid) };
+  if (a.errors.length) say("land", a.errors.join(" "));
+  void show();
+};
+const dayOf = () => Math.floor(day.t0 / (24 * HOUR));
+function ground() {
+  if (under?.day === dayOf()) return;
+  if (under) art.drop(under.tex);
+  under = null;
+  lands.postMessage({ id: turn, t: day.t0, small: innerWidth <= 660 } satisfies LandAsk);
+}
 
 type Frame = { tex: WebGLTexture; wind: Int8Array };
 let day: Day = { t0: 0, at: 0 }, live = true, turn = 0, pos = 0, playing = false, end = 0;
@@ -187,7 +207,7 @@ async function show() {
   clock();
   const s = sides(near() && reel !== null ? reel : pos);
   await ready;
-  if (s) art.draw(s[0].tex, s[1].tex, s[2]);
+  if (s && under) art.draw(s[0].tex, s[1].tex, s[2], under.tex);
   else art.clear();
   const src = map.getSource("fos") as maplibregl.CanvasSource;
   src.play();
@@ -342,7 +362,7 @@ function showGround() {
 /** How dry the fire's place was on the day before the 24 hours, so nothing from the fire is in it. Asked once a fire has stayed on the card a moment. */
 let dryFor = "", dryWait = 0;
 function tellDry(f: Fire) {
-  const key = `${turn} ${f.lon.toFixed(2)} ${f.lat.toFixed(2)}`, put = (a: string, b = "") => (($(".dry").textContent = a), ($(".than").textContent = b));
+  const key = `${turn} ${f.lon.toFixed(2)} ${f.lat.toFixed(2)}`, put = (a: string) => ($(".dry").textContent = a);
   if (key === dryFor) return;
   clearTimeout(dryWait);
   put("Reading the record");
@@ -351,11 +371,11 @@ function tellDry(f: Fire) {
   dryFor = key;
   dryWait = window.setTimeout(() => dryness(f.lon, f.lat, day.t0).then((d) => {
     if (key !== dryFor) return;
-    if (!d) return put("No record here", "It covers land in the lower 48 states");
-    const p = Math.max(1, Math.min(99, Math.round(d.rank * 100))), on = new Date(d.day).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
-    const word = p >= 90 ? "Much drier than normal" : p >= 75 ? "Drier than normal" : p >= 60 ? "A little drier than normal" : p > 40 ? "About normal" : p > 10 ? "Wetter than normal" : "Much wetter than normal";
-    put(word, `Drier than ${p}% of days at this time of year. Estimated from weather records (gridMET), ${on}.`);
-  }).catch(() => key === dryFor && put("Could not read it", "The gridMET server did not answer")), 500);
+    if (!d) return put("No record outside the lower 48");
+    const p = Math.max(1, Math.min(99, Math.round(d.rank * 100)));
+    const word = p > 40 ? "No, about usual" : p > 10 ? "No, wetter" : "No, much wetter";
+    put(p >= 60 ? `${p >= 75 ? "Yes" : "A little"}, drier than ${p}% of days this time of year` : `${word} for this time of year`);
+  }).catch(() => key === dryFor && put("The weather record did not load")), 500);
 }
 /** "A", "A and B", "A, B and C". */
 const list = (a: string[]) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
@@ -467,6 +487,7 @@ function go(d: Day, now = false) {
   const hours = wanted([d.at, latest(), ...Array.from({ length: N }, (_, i) => (d.at + i) % N)]);
   waits.splice(0).forEach((ok) => ok());
   progress();
+  ground();
   void fill(turn, hours);
   scans();
   void show();

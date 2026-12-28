@@ -62,6 +62,7 @@ input[type=date]:hover { border-color: rgba(255, 255, 255, .3); }
 #one { width: 262px; padding: 11px 13px 12px; display: flex; flex-direction: column; gap: 11px; }
 .ask span { display: block; font-size: 12.5px; color: var(--muted); }
 .ask b { display: flex; align-items: center; gap: 7px; font-size: 21px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+.ask.aside b { font-size: 12.5px; font-weight: 500; line-height: 1.35; letter-spacing: 0; }
 .ask small { display: block; margin-top: 1px; font-size: 12.5px; line-height: 1.35; }
 .note { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
 
@@ -103,13 +104,13 @@ body.close #credit { bottom: 8px; }
 .hrs { font-style: normal; }
 /* a phone: the card lies along the bottom, short, with the fire above it */
 @media (max-width: 660px) {
-  #full, #home kbd, #main .sign, #main .line, #one .sign, #one .than { display: none; }
+  #full, #home kbd, #main .sign, #main .line, #one .sign { display: none; }
   .tools { position: fixed; right: 12px; top: 12px; }
   #right { left: 8px; right: 8px; top: auto; bottom: 58px; }
   body.close #right { bottom: 56px; }
   #one { width: auto; align-self: stretch; padding: 10px 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
   #one > :first-child, #one .note { grid-column: 1 / -1; }
-  #one .ask b { font-size: 16px; }
+  #one .ask:not(.aside) b { font-size: 16px; }
   #one .note { font-size: 10.5px; }
   #time { gap: 9px; padding-right: 12px; }
   .clock { width: 106px; }

@@ -4,18 +4,21 @@ A live map of fire weather and active fires over the lower 48 states, read strai
 
 **The map: https://kentstephen.github.io/noaa-goes-fire-watch-experiment/**
 
-`web/` is a static page with no server of its own. It reads public files in the browser: NOAA's HRRR and GOES, gridMET, Overture Maps,
+`web/` is a static page with no server of its own. It reads public files in the browser: NOAA's HRRR and GOES, gridMET, USGS NLCD, Overture Maps,
 and Earth Genome's Sentinel-2 mosaics. Every push to `main` publishes it.
 
-- **Color** is fire weather (the Fosberg index), worked out from HRRR temperature, humidity and wind on its 3 km grid. It
-  plays hour by hour as one layer, with low values drawn faintly. The wind is part of the index, so it is not drawn again.
+- **Color** is fire weather on dry, burnable land, as one number. It starts from the Fosberg index, worked out from HRRR
+  temperature, humidity and wind on its 3 km grid. That is raised or lowered for drought (Goodrick's modified Fosberg, with
+  the Keetch-Byram index from a year of gridMET rain and heat), then multiplied by the share of the land that can burn
+  (USGS Annual NLCD: nothing for water, towns and bare ground, about a third for crops). It plays hour by hour, with low
+  values drawn faintly. Thin desert scrub counts as burnable, so deserts look brighter than they should.
 - **Yellow** is fire seen by GOES. Far out, a circle is bigger when the fire is hotter. Up close it is an outline of
   every GOES pixel seen on fire in the hours shown, and a card says what the fire is doing as of the latest scan, how far it has spread and where the
   wind is pushing it.
 - **Where is it?** The counties and state under the fire's pixels, and the towns it is in or near, or else how far it is from
   the nearest one. It is worked out again as scans come in, so a fire that crosses a county line says so. The names are from
   Overture Maps' divisions, read a few map tiles at a time from the newest release.
-- **How dry is it there?** The card compares the fire's place with its own past: gridMET's moisture of large dead logs on the
+- **Is it drier than usual there?** One line on the card compares the fire's place with its own past: gridMET's moisture of large dead logs on the
   day before the 24 hours, against 1991 to 2020 within a week of the same date. It is worked out from weather, not seen by
   satellite.
 - **Up close the day is replayed once**, fire weather and the outline together, while the picture of the ground loads and the
@@ -28,13 +31,14 @@ and Earth Genome's Sentinel-2 mosaics. Every push to `main` publishes it.
 
 GOES pixels are 2 km wide or more, so an outline is rough, and the wind is a forecast that does not know about canyons or
 the fire's own wind. Not for emergency decisions. A day of the country loads about
-190 MB of weather (half that on a phone, and about a third if the map opens on a fire) and 10 to 30 MB of GOES scans.
+190 MB of weather (half that on a phone, and about a third if the map opens on a fire), 10 to 30 MB of GOES scans, 38 MB of rain and heat, and 9 MB of land cover.
 
 ## Built with
 
 [deck.gl-raster](https://github.com/developmentseed/deck.gl-raster), [MapLibre](https://github.com/maplibre/maplibre-gl-js) and
 [jsfive](https://github.com/usnistgov/jsfive). Place names are from [Overture Maps](https://overturemaps.org).
 How dry a place is comes from [gridMET](https://www.climatologylab.org/gridmet.html), daily weather on a 4 km grid since 1979.
+Land cover is USGS Annual NLCD, from the [copy on Source Cooperative](https://source.coop/kylebarron/usgs-landcover).
 
 ## Running
 
