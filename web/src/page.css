@@ -63,6 +63,22 @@ input[type=date]:hover { border-color: rgba(255, 255, 255, .3); }
 .ask span { display: block; font-size: 12.5px; color: var(--muted); }
 .ask b { display: flex; align-items: center; gap: 7px; font-size: 21px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
 .ask.aside b { font-size: 12.5px; font-weight: 500; line-height: 1.35; letter-spacing: 0; }
+/* takes no room until the chart is in, then the card opens for it */
+#logs { height: 0; overflow: hidden; }
+#logs:not(:empty) { height: 92px; margin-top: 5px; transition: height .3s ease, margin-top .3s ease; }
+@media (prefers-reduced-motion: reduce) { #logs:not(:empty) { transition: none; } }
+#logs svg { display: block; overflow: visible; }
+#logs text { font-size: 11px; fill: var(--muted); }
+#logs .now { fill: var(--text); font-weight: 600; }
+#logs path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+/* a light red, so it stays bright on the dark card for eyes that see red poorly */
+#logs path.mean { stroke: #56b4e9; }
+#logs path.is { stroke: #ff6b5e; }
+#logs circle.mean { fill: #56b4e9; }
+#logs circle.is { fill: #ff6b5e; }
+#logs .at { stroke: var(--muted); stroke-width: 1; }
+#logs .at[hidden] { display: none; }
+#logs p { margin-top: 2px; font-size: 11px; line-height: 16px; color: var(--muted); }
 .ask small { display: block; margin-top: 1px; font-size: 12.5px; line-height: 1.35; }
 .note { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
 
@@ -97,21 +113,51 @@ input[type=date]:hover { border-color: rgba(255, 255, 255, .3); }
 .slide:focus-visible::-moz-range-thumb { outline: 2px solid #56b4e9; outline-offset: 2px; }
 body.close .far, body.close #time, body.photo .key { display: none; }
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-#replay { flex: none; height: 28px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* one width for every label, so the title beside it does not wrap anew as the hours go by */
+#replay { flex: none; width: 86px; padding: 0; height: 28px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 body.close #credit { bottom: 8px; }
 .asof { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
-/* a phone: the card lies along the bottom, short, with the fire above it */
+/* a short window: the words are enough */
+@media (max-height: 740px) { #logs { display: none; } }
+/* a phone on its side: the card scrolls instead of running off */
+@media (min-width: 661px) and (max-height: 640px) { #one { max-height: calc(100dvh - 62px); overflow-y: auto; } }
+/* a phone: a slim bar on top, the card along the bottom, and the fire in between */
 @media (max-width: 660px) {
-  #full, #home kbd, #main .sign, #main .line, #one .sign { display: none; }
-  .tools { position: fixed; right: 12px; top: 12px; }
+  #full, #home kbd, #main .line, #main .nums, #one .sign, #one h2, #logs { display: none; }
+  .tools { position: fixed; right: 8px; top: 8px; }
+  #home { width: 42px; height: 42px; }
+  #main { left: 8px; top: 8px; right: 58px; width: auto; padding: 9px 11px 10px; gap: 7px; }
+  .seg button { padding: 6px 7px; }
+  /* up close only the days are needed */
+  body.close #main { padding: 3px; gap: 0; }
+  body.close #main .seg { border: 0; }
+  body.close #main .name, body.close #main .fires { display: none; }
+  body.close #main .err:not(:empty) { padding: 3px 8px 5px; }
   #right { left: 8px; right: 8px; top: auto; bottom: 58px; }
-  body.close #right { bottom: 56px; }
-  #one { width: auto; align-self: stretch; padding: 10px 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
-  #one > :first-child, #one .note { grid-column: 1 / -1; }
-  #one .ask:not(.aside) b { font-size: 16px; }
-  #one .note { font-size: 10.5px; }
+  body.close #right { bottom: 8px; }
+  /* long answers take the whole width; the two short ones sit side by side */
+  #one { position: relative; width: auto; align-self: stretch; padding: 10px 12px; display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; }
+  #one .top { display: contents; }
+  #one .top > div, #one .ask:nth-child(2), #one .ask:nth-child(3), #one .note { grid-column: 1 / -1; }
+  #one .ask:nth-child(2) { order: 0; min-height: 28px; padding-right: 92px; }
+  #one .top > div { order: 1; margin-top: -7px; }
+  #one .ask:nth-child(3) { order: 2; font-size: 12.5px; line-height: 1.4; }
+  #one .ask:nth-child(4), #one .ask:nth-child(5) { order: 3; }
+  #one .note { order: 4; font-size: 10.5px; }
+  #one .ask:nth-child(2) span, #one .ask:nth-child(3) span { display: none; }
+  #one .ask:nth-child(2) b { font-size: 17px; }
+  #one .ask:nth-child(3) :is(b, small) { display: inline; margin: 0; font-size: inherit; line-height: inherit; letter-spacing: 0; }
+  #one .ask:nth-child(3) b:not(:empty)::after { content: ". "; }
+  #one .ask:nth-child(3) small + small::before { content: " "; }
+  #one .ask span { font-size: 11px; white-space: nowrap; }
+  #one .ask:nth-child(4) b { font-size: 14px; }
+  #one .ask:nth-child(4) small { font-size: 12px; white-space: nowrap; }
+  #replay { position: absolute; right: 10px; top: 10px; }
+  .asof { margin: 0; font-size: 11.5px; }
   #time { gap: 9px; padding-right: 12px; }
   .clock { width: 106px; }
-  #credit { font-size: 9.5px; line-height: 12px; }
+  /* the sources wait behind the i, under the button at the top */
+  #credit, body.close #credit { top: 58px; bottom: auto; right: 16px; padding: 4px; flex-direction: row-reverse; align-items: flex-start; font-size: 10.5px; line-height: 14px; max-width: calc(100vw - 32px); }
+  #credit:not(:has(#sources[hidden])) { background: var(--glass); padding-left: 10px; }
   #sources { white-space: normal; }
 }

@@ -1,3 +1,4 @@
+import { Crew } from "./crew";
 import type { ScanAnswer, ScanAsk } from "./goes.worker";
 import GoesWorker from "./goes.worker.ts?worker";
 
@@ -27,17 +28,8 @@ export type Fire = { lon: number; lat: number; px: Set<number>; seen: { t: numbe
 /** A fire at one time. `u` is when it was last seen by then (or first seen, if it has not started). */
 export type State = { burning: boolean; started: boolean; u: number; heat: number; px: Set<number> };
 
-let calls = 0;
-const waiting = new Map<number, (a: ScanAnswer) => void>();
-const workers = Array.from({ length: 3 }, () => {
-  const w = new GoesWorker();
-  w.onmessage = (ev: MessageEvent<ScanAnswer>) => (waiting.get(ev.data.id)?.(ev.data), waiting.delete(ev.data.id));
-  return w;
-});
-const read = (url: string) => new Promise<ScanAnswer>((ok) => {
-  waiting.set(++calls, ok);
-  workers[calls % workers.length]!.postMessage({ id: calls, url } satisfies ScanAsk);
-});
+const crew = new Crew<ScanAsk, ScanAnswer>(() => new GoesWorker(), 3);
+const read = (url: string) => crew.ask({ url });
 
 const began = (k: string) => {
   const s = k.split("_s")[1]!;
@@ -69,6 +61,7 @@ export class Watch {
   constructor(readonly from: number, private readonly to: number, private readonly changed: () => void) {}
   stop() {
     this.stopped = true;
+    crew.end();
   }
   /** Whether scans are still coming in from the satellite in charge of a place. */
   waiting(lon: number) {

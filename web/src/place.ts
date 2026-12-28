@@ -44,6 +44,8 @@ const open = () => (file ??= (async () => {
 })().catch((e) => ((file = null), Promise.reject(e))));
 
 const tiles = new Map<string, Promise<Tile>>();
+/** Lets go of the map tiles read so far. */
+export const forgetPlaces = () => tiles.clear();
 function tile(x: number, y: number) {
   const key = `${x}/${y}`, had = tiles.get(key);
   if (had) return had;

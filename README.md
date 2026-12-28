@@ -20,8 +20,8 @@ and Earth Genome's Sentinel-2 mosaics. Every push to `main` publishes it.
   the nearest one. It is worked out again as scans come in, so a fire that crosses a county line says so. The names are from
   Overture Maps' divisions, read a few map tiles at a time from the newest release.
 - **Is it drier than usual there?** One line on the card compares the fire's place with its own past: gridMET's moisture of large dead logs on the
-  day before the first hour, against 1991 to 2020 within a week of the same date. It is worked out from weather, not seen by
-  satellite.
+  day before the first hour, against the average within a week of the same date over every other year since 1991. It is worked out from weather, not seen by
+  satellite. A small chart shows how far from that average the last four months were, on the same scale for every fire.
 - **Up close the day is replayed once**, fire weather and the outline together, while the picture of the ground loads and the
   card fills in. Then the picture lands and stays still. Replay on the card runs it again; Space pauses it.
 - **The ground** shows up close after the replay: Earth Genome's cloud-free Sentinel-2 mosaic (CC BY 4.0) of the year

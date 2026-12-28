@@ -4,7 +4,9 @@ import "./page.css";
 import * as maplibregl from "maplibre-gl";
 import mlWorker from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
-import { dryness, early } from "./dry";
+import { against, dryness, early, forgetDry } from "./dry";
+import { Crew } from "./crew";
+import { dryChart } from "./drychart";
 import { CORNERS, fosbergCanvas, KEY } from "./fosberg";
 import { curve, area, cells, centers, type Fire, middle, outline, stateAt, Watch } from "./goes";
 import type { Place } from "./place";
@@ -26,9 +28,10 @@ const PLAY = icon('<path d="M7 5l12 7-12 7z" fill="currentColor"/>'), PAUSE = ic
 
 /** A day to show: 48 hours from t0. Today runs from 12 hours ago to 36 hours ahead. Hour `at` is now, or where a past day rests when nothing plays. */
 type Day = { t0: number; at: number };
-const PAST: (Day & { name: string; place: [number, number]; zoom: number })[] = [
-  { name: "Park Fire", t0: Date.UTC(2024, 6, 24, 18), at: 3, place: [-121.75, 39.98], zoom: 9 },
-  { name: "Los Angeles", t0: Date.UTC(2025, 0, 7, 15), at: 3, place: [-118.35, 34.13], zoom: 9.2 },
+/** Days to look back at; the box holds all the fires each one is about. */
+const PAST: (Day & { name: string; box: [number, number, number, number] })[] = [
+  { name: "Park Fire", t0: Date.UTC(2024, 6, 24, 18), at: 3, box: [-122.08, 39.74, -121.5, 40.4] },
+  { name: "Los Angeles", t0: Date.UTC(2025, 0, 7, 15), at: 3, box: [-118.72, 33.98, -117.98, 34.36] },
 ];
 
 document.body.insertAdjacentHTML("beforeend", `
@@ -48,7 +51,7 @@ document.body.insertAdjacentHTML("beforeend", `
       <div class="ask"><span>Where is it?</span><b class="place"></b><small class="by"></small></div>
       <div class="ask"><span>What is it doing?</span><b class="grow"></b><small class="how"></small><small class="moved"></small></div>
       <div class="ask"><span>Where is the wind pushing it?</span><b class="push"></b><small class="blow"></small></div>
-      <div class="ask aside"><span>Is it drier than usual there?</span><b class="dry" title="Large dead logs against 1991 to 2020 at this time of year, estimated from weather records (gridMET)"></b></div>
+      <div class="ask aside"><span>Is it drier than usual there?</span><b class="dry" title="Water in large dead logs against the average for the date over every other year since 1991, estimated from weather records (gridMET)"></b><div id="logs"></div></div>
       <div class="sign"><svg width="30" height="20" fill="none" stroke="#ffe95c" aria-hidden="true"><path d="M3 4h12v5h9v8H3z" stroke-width="2"/></svg><span>Everywhere GOES has seen it burn in these ${N - 1} hours</span></div>
       <p class="note">GOES pixels are 2 km wide or more, so this edge is rough. Not for emergency decisions.</p>
     </section>
@@ -60,6 +63,7 @@ document.body.insertAdjacentHTML("beforeend", `
   </section>
   <div id="credit"><button id="about" aria-expanded="true" aria-controls="sources" aria-label="Data sources" title="Data sources">i</button><span id="sources"><span id="photo"></span>NOAA HRRR and GOES &middot; gridMET &middot; USGS NLCD &middot; Overture Maps &middot; &copy; CARTO &copy; OpenStreetMap contributors</span></div>`);
 $("#about").onclick = () => $("#about").setAttribute("aria-expanded", String(!($("#sources").hidden = !$("#sources").hidden)));
+if (innerWidth <= 660) $("#about").click();
 $("#main .key i").style.background = KEY;
 
 const BOUNDS: [number, number, number, number] = [-125, 24, -66.5, 50], padding = () => (innerWidth > 900 ? { left: 270, right: 20, top: 20, bottom: 70 } : 10);
@@ -83,24 +87,15 @@ const ready = new Promise<void>((ok) => map.once("load", () => {
   ok();
 }));
 
-let calls = 0;
-const waiting = new Map<number, (a: WxAnswer) => void>();
-const wxs = Array.from({ length: 3 }, () => {
-  const w = new WxWorker();
-  w.onmessage = (ev: MessageEvent<WxAnswer>) => (waiting.get(ev.data.id)?.(ev.data), waiting.delete(ev.data.id));
-  return w;
-});
-const weather = (w: Worker, valid: number) => new Promise<WxAnswer>((ok) => {
-  waiting.set(++calls, ok);
-  w.postMessage({ id: calls, valid } satisfies WxAsk);
-});
+const crew = new Crew<WxAsk, WxAnswer>(() => new WxWorker(), 3);
 
 /** What the ground adds on the day shown: drought and what can burn. Land cover comes first and the clock starts on it; drought
  * takes longer and is blended in when it lands. */
-const lands = new LandWorker();
+let lands: Worker | null = null;
 let under: { day: number; tex: WebGLTexture; was: WebGLTexture | null; from: number } | null = null;
-lands.onmessage = ({ data: a }: MessageEvent<LandAnswer>) => {
+const landed = ({ data: a }: MessageEvent<LandAnswer>) => {
   if (a.id !== turn) return;
+  if (a.done) lands?.terminate(), (lands = null);
   if (under?.was) art.drop(under.was);
   under = { day: a.done && !a.errors.length ? dayOf() : -1, tex: art.texture(a.grid), was: under?.tex ?? null, from: performance.now() };
   if (under.was) requestAnimationFrame(blend);
@@ -117,6 +112,9 @@ function blend() {
 const dayOf = () => Math.floor(day.t0 / (24 * HOUR));
 function ground() {
   if (under?.day === dayOf()) return;
+  lands?.terminate();
+  lands = new LandWorker();
+  lands.onmessage = landed;
   if (under) for (const t of [under.tex, under.was]) t && art.drop(t);
   under = null;
   lands.postMessage({ id: turn, t: day.t0, small: innerWidth <= 660 } satisfies LandAsk);
@@ -139,7 +137,7 @@ const upTo = () => (live && seen() === end ? clockText(end, { hour: "numeric", m
 const near = () => map.getZoom() >= CLOSE - 0.25;
 
 /** Hours that are enough to replay a day up close; the ones between are blended. */
-const EVERY = () => (lift() ? 4 : 3), key = (k: number) => k === latest() || (k < latest() && k % EVERY() === 0);
+const EVERY = () => (phone() ? 4 : 3), key = (k: number) => k === latest() || (k < latest() && k % EVERY() === 0);
 /** What is read up close: those, and the next few on the clock, so it starts at once on the way out. */
 const soonest = (k: number) => key(k) || (k >= pos - 1 && k <= pos + 4);
 /** Where the next hour to read up close is in the list: the latest, for the card, then the replay's in order, then the others. */
@@ -163,12 +161,12 @@ function edge() {
 let waits: (() => void)[] = [];
 /** The hours to read, in order. On a phone every second one; the clock glides across the gaps. */
 function wanted(hours: number[]) {
-  const all = [...new Set(hours)].filter((k) => !frames[k]), keep = (k: number) => !lift() || k % 2 === 0 || k === day.at || k === latest();
+  const all = [...new Set(hours)].filter((k) => !frames[k]), keep = (k: number) => !phone() || k % 2 === 0 || k === day.at || k === latest();
   for (const k of all) if (!keep(k)) missing.add(k);
   return all.filter(keep);
 }
 async function fill(n: number, todo: number[]) {
-  await Promise.all(wxs.map(async (w) => {
+  await Promise.all(Array.from({ length: 3 }, async () => {
     while (todo.length && n === turn) {
       const i = near() ? next(todo) : ahead(todo);
       if (i < 0) {
@@ -176,7 +174,7 @@ async function fill(n: number, todo: number[]) {
         continue;
       }
       const k = todo.splice(i, 1)[0]!;
-      const a = await weather(w, time(k));
+      const a = await crew.ask({ valid: time(k) });
       if (n !== turn) return;
       if ("error" in a) missing.add(k), say("wx", `Some fire weather did not load: ${a.error}.`);
       else frames[k] = { tex: art.texture(a.grid), wind: a.wind };
@@ -245,7 +243,7 @@ function drawFires() {
   }
   drawCircles();
   // the card always tells the latest, also while the day is replayed
-  tell(near() ? end + HOUR / 2 : t, f);
+  tell(near() ? end + HOUR / 2 : t, flying ? undefined : f);
   showGround();
 }
 
@@ -272,12 +270,27 @@ const WAYS = ["north", "northeast", "east", "southeast", "south", "southwest", "
 const way = (x: number, y: number) => WAYS[Math.round((Math.atan2(x, y) * 4) / Math.PI + 8) % 8]!;
 /** The fire clicked, by one of its pixels, since fires are regrouped as scans come in. */
 let chosen: number | null = null;
-/** How far above the middle the open part of the map is: on a phone the card lies along the bottom. */
-const lift = () => (innerWidth <= 660 ? 110 : 0);
+/** On a phone the card lies along the bottom. */
+const phone = () => innerWidth <= 660;
+/** What the cards cover on each side of the map up close; a fire is shown in what is left. */
+const covered = () => (phone() ? { left: 14, right: 14, top: 62, bottom: 284 } : { left: innerWidth > 900 ? 274 : 20, right: 290, top: 24, bottom: 44 });
+/** How far the middle of the open part is from the middle of the window. */
+const shift = (): [number, number] => (({ left, right, top, bottom }) => [(left - right) / 2, (top - bottom) / 2])(covered());
+/** On the way to a fire or back out. The card waits for the landing, or it would tell of each fire passed on the way. */
+let flying = false;
+/** Leaving one day's fire for another: no picture is read for the place being left. */
+let leaving = false;
+function fly(go: () => void) {
+  // a flight still under way ends first, so its end is not taken for this one's
+  map.stop();
+  flying = true;
+  $("#one").hidden = true;
+  go();
+}
 /** The fire the card is about: the one clicked while it is in view, else the one nearest the middle. */
 function pick() {
   if (!near()) return undefined;
-  const c = map.unproject([innerWidth / 2, innerHeight / 2 - lift()]), b = map.getBounds(), far = (f: Fire) => Math.hypot((f.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180), f.lat - c.lat);
+  const c = map.unproject([innerWidth / 2 + shift()[0], innerHeight / 2 + shift()[1]]), b = map.getBounds(), far = (f: Fire) => Math.hypot((f.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180), f.lat - c.lat);
   const all = together().filter((f) => b.contains([f.lon, f.lat]));
   return all.find((f) => chosen !== null && f.px.has(chosen)) ?? all.sort((p, q) => far(p) - far(q))[0];
 }
@@ -355,6 +368,8 @@ const names = new Map<string, unknown>();
 function showGround() {
   rest();
   const y = near() ? Math.min(2025, Math.max(2022, new Date(day.t0).getUTCFullYear() - 1)) : null, on = !!y && reel === null;
+  const want = leaving ? null : y;
+  if (want || photo) (photo ??= import("./ground").then((g) => g.ground(map, "sofar"))).then((g) => g.show(want, on)).catch(() => ((photo = null), say("ground", "The satellite picture did not load.")));
   if (y === shownYear && on === shownPhoto) return;
   [shownYear, shownPhoto] = [y, on];
   document.body.classList.toggle("close", !!y);
@@ -365,24 +380,23 @@ function showGround() {
     map.setPaintProperty(l.id, "text-color", on ? "#e6e9ec" : (names.get(l.id) as string));
   }
   $("#photo").textContent = on ? `Ground: how it looked in ${y}. Sentinel-2 mosaic by Earth Genome, CC BY 4.0. ` : "";
-  if (y || photo) (photo ??= import("./ground").then((g) => g.ground(map, "sofar"))).then((g) => g.show(shownYear, shownPhoto)).catch(() => ((photo = null), say("ground", "The satellite picture did not load.")));
 }
 /** How dry the fire's place was on the day before the first hour, so nothing from the fire is in it. Asked once a fire has stayed on the card a moment. */
 let dryFor = "", dryWait = 0;
 function tellDry(f: Fire) {
-  const key = `${turn} ${f.lon.toFixed(2)} ${f.lat.toFixed(2)}`, put = (a: string) => ($(".dry").textContent = a);
+  const key = `${turn} ${f.lon.toFixed(2)} ${f.lat.toFixed(2)}`, put = (a: string) => (($(".dry").textContent = a), dryChart($("#logs"), []));
   if (key === dryFor) return;
   clearTimeout(dryWait);
   put("Reading the record");
-  // the middle of the fire shifts while scans come in
+  // the middle of the fire shifts while scans come in, and the number with it, so the answer waits for them
   if (watch.waiting(f.lon)) return void ((dryFor = ""), early(f.lon, f.lat));
   dryFor = key;
   dryWait = window.setTimeout(() => dryness(f.lon, f.lat, day.t0).then((d) => {
     if (key !== dryFor) return;
     if (!d) return put("No record outside the lower 48");
-    const p = Math.max(1, Math.min(99, Math.round(d.rank * 100)));
-    const word = p > 40 ? "No, about usual" : p > 10 ? "No, wetter" : "No, much wetter";
-    put(p >= 60 ? `${p >= 75 ? "Yes" : "A little"}, drier than ${p}% of days this time of year` : `${word} for this time of year`);
+    const { less, words } = against(d.at(-1)!);
+    put(`${less >= 10 ? "Yes" : less >= 5 ? "A little" : "No"}, ${words} for this time of year`);
+    dryChart($("#logs"), d, live ? "now" : "then");
   }).catch(() => key === dryFor && put("The weather record did not load")), 500);
 }
 /** "A", "A and B", "A, B and C". */
@@ -478,8 +492,16 @@ function go(d: Day, now = false) {
   // a new day up close is replayed too
   close = held = false;
   reel = null;
+  // everything read for the last day goes before anything is read for this one
   watch.stop();
+  crew.end();
   frames.forEach((f) => f && art.drop(f.tex));
+  clearTimeout(dryWait);
+  dryFor = "";
+  forgetDry();
+  if (placeFor) void import("./place").then((m) => m.forgetPlaces());
+  leaving = flying && near();
+  void photo?.then((g) => g.drop());
   missing.clear();
   chosen = null;
   errors.clear();
@@ -518,7 +540,7 @@ map.on("click", (e) => {
   if (!f) return;
   chosen = f.px.values().next().value!;
   if (near()) drawFires();
-  else map.flyTo({ center: [f.lon, f.lat], zoom: 9.6, offset: [0, -lift()], duration: 2200 });
+  else fly(() => map.flyTo({ center: [f.lon, f.lat], zoom: 9.6, offset: shift(), duration: 2200 }));
 });
 /** Whether a place is in a four-sided pixel. */
 const inside = (q: [number, number][], x: number, y: number) => {
@@ -527,12 +549,13 @@ const inside = (q: [number, number][], x: number, y: number) => {
 };
 map.on("mousemove", (e) => (map.getCanvas().style.cursor = hit(e.point) ? "pointer" : ""));
 map.on("moveend", () => {
+  flying = leaving = false;
   if (near()) scans();
   drawFiresSoon();
 });
 const full = () => (document.fullscreenElement ? void document.exitFullscreen() : void document.documentElement.requestFullscreen());
 const home = () => {
-  map.fitBounds(BOUNDS, { padding: padding(), duration: 1600 });
+  fly(() => map.fitBounds(BOUNDS, { padding: padding(), duration: 1600 }));
   if (!near()) start();
 };
 // crossing between far and close shows at once, not when the flight ends
@@ -547,7 +570,7 @@ $("#replay").onclick = () => (reel === null ? replay() : hush(!held));
 $("[data-now]").onclick = () => (home(), today());
 for (const b of document.querySelectorAll<HTMLElement>("[data-past]")) b.onclick = () => {
   const p = PAST[+b.dataset.past!]!;
-  map.flyTo({ center: p.place, zoom: p.zoom - (lift() ? 0.4 : 0), offset: [0, -lift()], duration: 2400 });
+  fly(() => map.fitBounds(p.box, { padding: covered(), duration: 2400 }));
   go(p);
 };
 $<HTMLInputElement>(".slide").oninput = (e) => {

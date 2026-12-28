@@ -1,9 +1,10 @@
 import { MapLibreOverlay } from "@deck.gl/maplibre";
-import { COGLayer, MosaicLayer } from "@developmentseed/deck.gl-geotiff";
+import { COGLayer, COGSource, MosaicLayer } from "@developmentseed/deck.gl-geotiff";
+import type { GetTileDataOptions, MosaicLayerProps } from "@developmentseed/deck.gl-geotiff";
 import { CreateTexture } from "@developmentseed/deck.gl-raster/gpu-modules";
-import { DecoderPool, GeoTIFF, PerOriginSemaphore } from "@developmentseed/geotiff";
+import { DecoderPool, type GeoTIFF, type Overview, PerOriginSemaphore } from "@developmentseed/geotiff";
 import GeoTiffWorker from "@developmentseed/geotiff/pool/worker?worker";
-import type { Device } from "@luma.gl/core";
+import type { Texture } from "@luma.gl/core";
 import type * as maplibregl from "maplibre-gl";
 
 /**
@@ -16,6 +17,7 @@ const YEARLY = "sentinel2-yearly-mosaics";
 const FILL = "sentinel2-temporal-mosaics";
 
 type StacFeature = { id: string; collection: string; bbox: [number, number, number, number]; assets: Record<string, { href: string }> };
+type Tile = { texture: Texture; width: number; height: number; byteLength: number };
 type Item = { id: string; url: string; bbox: [number, number, number, number]; fill: boolean };
 
 const searches = new Map<string, Promise<StacFeature[]>>();
@@ -77,19 +79,11 @@ function createS2(map: maplibregl.Map, onChange: () => void) {
   let pool: DecoderPool | null = null;
   const poolGet = () => pool || (pool = new DecoderPool({ size: Math.min(6, navigator.hardwareConcurrency || 4), createWorker: () => new GeoTiffWorker() }));
   const limiter = new PerOriginSemaphore({ maxRequests: 16 });
-  const tiffs = new Map<string, Promise<GeoTIFF>>();
-  const tiff = (url: string) => {
-    let p = tiffs.get(url);
-    if (!p) {
-      p = GeoTIFF.fromUrl(url, { concurrencyLimiter: limiter } as never);
-      tiffs.set(url, p);
-      p.catch(() => tiffs.get(url) === p && tiffs.delete(url));
-    }
-    return p;
-  };
   // year -> footprints found, in batches (a batch a STAC answer: its own MosaicLayer, so it shows at once)
   const src = new Map<number, { ids: Set<string>; batches: { key: string; yearly: Item[]; fill: Item[]; bbox: number[] }[] }>();
   const asked = new Set<string>();
+  /** Raised when everything is let go, so answers still on their way are not kept. */
+  let round = 0;
 
   /** Looks for the year's footprints under the view (and half of it again around), once per tile. */
   function discover(year: number) {
@@ -107,8 +101,10 @@ function createS2(map: maplibregl.Map, onChange: () => void) {
         const k = `${year}/${z}/${x}/${y}`;
         if (asked.has(k)) continue;
         asked.add(k);
+        const mine = round;
         items(year, z, x, y).then(
           (its) => {
+            if (mine !== round) return;
             let e = src.get(year);
             if (!e) src.set(year, (e = { ids: new Set(), batches: [] }));
             const bt = { key: k.replace(/\//g, "-"), yearly: [] as Item[], fill: [] as Item[], bbox: [180, 90, -180, -90] };
@@ -123,16 +119,17 @@ function createS2(map: maplibregl.Map, onChange: () => void) {
               onChange();
             }
           },
-          () => asked.delete(k),
+          () => mine === round && asked.delete(k),
         );
       }
   }
 
-  async function tileData(image: { fetchTile: (x: number, y: number, o: unknown) => Promise<{ array: { width: number; height: number; data: Uint8Array } }> }, o: { device: Device; x: number; y: number; signal?: AbortSignal; pool?: unknown }) {
+  async function tileData(image: GeoTIFF | Overview, o: GetTileDataOptions) {
     const { array } = await image.fetchTile(o.x, o.y, { boundless: false, pool: o.pool, signal: o.signal });
+    if (array.layout === "band-separate") throw new Error("The picture's bands are stored apart");
     const { width, height, data } = array, px = width * height;
     // TCI's black is nodata: alpha 0 there
-    let rgba = data;
+    let rgba = data as Uint8Array;
     if (data.length === 3 * px) {
       rgba = new Uint8Array(4 * px);
       for (let i = 0; i < px; i++) {
@@ -143,7 +140,10 @@ function createS2(map: maplibregl.Map, onChange: () => void) {
         rgba[4 * i + 3] = r || g || b ? 255 : 0;
       }
     }
-    return { texture: o.device.createTexture({ data: rgba, format: "rgba8unorm", width, height, sampler: { magFilter: "linear", minFilter: "linear" } }), width, height };
+    // filled after it is made: a texture made from data keeps that data in memory too
+    const texture = o.device.createTexture({ format: "rgba8unorm", width, height, sampler: { magFilter: "linear", minFilter: "linear" } });
+    texture.writeData(rgba, { width, height });
+    return { texture, width, height, byteLength: 4 * px };
   }
 
   /** The year's imagery layers (the fill under the yearly), hidden but loading when not `visible`. */
@@ -157,32 +157,46 @@ function createS2(map: maplibregl.Map, onChange: () => void) {
     const parts = [...live.filter((bt) => bt.fill.length).map((bt) => [bt, "fill"] as const), ...live.filter((bt) => bt.yearly.length).map((bt) => [bt, "yearly"] as const)];
     return parts.map(
       ([bt, part]) =>
-        new MosaicLayer({
+        new MosaicLayer<Item, COGSource>({
           id: `s2-${year}-${bt.key}-${part}`,
-          sources: bt[part],
+          data: bt[part],
           maxCacheSize: 0,
           minZoom: 7,
           visible,
           beforeId,
-          getSource: (s: Item) => tiff(s.url).catch(() => null),
-          renderSource: (s: Item, { data, signal }: { data: GeoTIFF | null; signal?: AbortSignal }) =>
-            !data
-              ? null
-              : new COGLayer({
-                  id: `s2-${year}-${s.id}`,
-                  geotiff: data,
-                  getTileData: (img: never, o: never) => tileData(img, o),
+          concurrencyLimiter: limiter,
+          // opened through the library's one shared reader, whose cache has a fixed size
+          getSource: (s, o) => COGSource.open(s.url, o),
+          // a year guessed from the path may not be there
+          onSourceError: () => {},
+          renderSource: (_, { source, subLayerProps }) =>
+            source
+              ? new COGLayer<Tile>({
+                  ...subLayerProps,
+                  source,
+                  getTileData: tileData,
+                  // the layer frees only textures it made itself
+                  onTileUnload: (t) => (t.content as Tile | null)?.texture.destroy(),
                   pool: pool!,
-                  signal,
                   refinementStrategy: "best-available",
-                  maxRequests: 16,
-                  renderTile: (d: { texture: unknown }) => ({ renderPipeline: [{ module: CreateTexture, props: { textureName: d.texture } }, { module: S2Look, props: {} }] }),
-                } as never),
-        } as never),
+                  renderTile: (d) => ({ renderPipeline: [{ module: CreateTexture, props: { textureName: d.texture } }, { module: S2Look, props: {} }] }),
+                })
+              : null,
+        } as MosaicLayerProps<Item, COGSource> & { beforeId: string }),
     );
   }
 
-  return { discover, layers };
+  /** Lets go of every file, footprint and decoder. */
+  function forget() {
+    round++;
+    for (const m of [src, asked, searches]) m.clear();
+    const old = pool;
+    pool = null;
+    // the layers leave the map on its next frame; until then they may still ask it for a tile
+    if (old) setTimeout(() => old.destroy(), 1000);
+  }
+
+  return { discover, layers, forget };
 }
 
 /** The ground under the fires: `show(year, true)` up close, `show(year, false)` to load it out of sight, `show(null)` far out. */
@@ -194,6 +208,12 @@ export function ground(map: maplibregl.Map, beforeId: string) {
   const s2 = createS2(map, draw);
   map.on("moveend", () => year !== null && (s2.discover(year), draw()));
   return {
+    /** Takes the picture off the map and out of memory. */
+    drop() {
+      [year, on] = [null, false];
+      draw();
+      s2.forget();
+    },
     show(y: number | null, visible = true) {
       if (y === year && visible === on) return;
       if (y !== null && y !== year) s2.discover(y);
