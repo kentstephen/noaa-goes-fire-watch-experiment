@@ -34,6 +34,7 @@ the fire's own wind. Not for emergency decisions. A day of the country loads abo
 
 [deck.gl-raster](https://github.com/developmentseed/deck.gl-raster), [MapLibre](https://github.com/maplibre/maplibre-gl-js) and
 [jsfive](https://github.com/usnistgov/jsfive). Place names are from [Overture Maps](https://overturemaps.org).
+How dry a place is comes from [gridMET](https://www.climatologylab.org/gridmet.html), daily weather on a 4 km grid since 1979.
 
 ## Running
 
