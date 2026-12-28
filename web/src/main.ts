@@ -95,7 +95,7 @@ const weather = (w: Worker, valid: number) => new Promise<WxAnswer>((ok) => {
 });
 
 type Frame = { tex: WebGLTexture; wind: Int8Array };
-let day: Day = { t0: 0, at: 0 }, live = true, turn = 0, pos = 0, playing = false, hold = 0, end = 0;
+let day: Day = { t0: 0, at: 0 }, live = true, turn = 0, pos = 0, playing = false, end = 0;
 let frames: (Frame | null)[] = [], watch = new Watch(0, 0, () => {});
 const errors = new Map<string, string>(), missing = new Set<number>();
 const say = (k: string, m = "") => {
@@ -424,20 +424,17 @@ function tick(now: number) {
   beat = requestAnimationFrame(tick);
   const dt = Math.max(0, Math.min(100, now - last));
   last = now;
-  if (pos >= N - 1) {
-    // rest on the last hour, then start again
-    if ((hold += dt) > 900) (hold = 0), (pos = 0), void show();
-    else return;
-  } else if (frames.some(Boolean)) {
+  if (frames.some(Boolean)) {
     // near the end of what is loaded it slows down, but it never stops for an hour that is not in
-    pos = Math.min(N - 1, pos + (dt / PACE[near() ? 1 : 0]) * Math.max(0.2, Math.min(1, (edge() - pos) / 2)));
+    pos += (dt / PACE[near() ? 1 : 0]) * Math.max(0.2, Math.min(1, (edge() - pos) / 2));
+    // round and round, with no rest at the end
+    if (pos >= N - 1) pos %= N - 1;
   } else return void ($(".clock span").textContent = "Loading");
   void show();
 }
 function play(on: boolean) {
   if (on && near()) return;
   if (on && !playing) {
-    hold = 0;
     if (pos >= N - 1) pos = 0;
     last = performance.now();
     cancelAnimationFrame(beat);
@@ -460,7 +457,7 @@ function go(d: Day, now = false) {
   chosen = null;
   errors.clear();
   say("");
-  [day, live, pos, hold, frames] = [d, now, d.at, 0, Array(N).fill(null)];
+  [day, live, pos, frames] = [d, now, d.at, Array(N).fill(null)];
   end = now ? Date.now() : d.t0 + (N - 1) * HOUR;
   watch = new Watch(d.t0 - 3 * HOUR, end, () => drawFiresSoon());
   $<HTMLInputElement>("input[type=date]").value = new Date(time()).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
