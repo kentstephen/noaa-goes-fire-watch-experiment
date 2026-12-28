@@ -226,16 +226,23 @@ async function show() {
  * fire of the two days is on the map the whole time. Far out it swells with its heat, small and faint before and
  * after; up close it is one still outline of everywhere it has burned, and the card says the rest.
  */
+/** Whether outlines are on the map. */
+let outlined = false;
 function drawFires() {
-  const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon} ${N} ${reel === null}`;
+  // the replay starts before anything is drawn, or the whole outline would flash first
+  rest();
+  const t = Math.floor(seen() / (HOUR / 2)) * (HOUR / 2) + (seen() === end ? HOUR / 2 : 0), f = pick(), key = `${turn} ${t} ${watch.version} ${near()} ${f?.lon} ${N} ${reel === null} ${flying}`;
   if (key !== drawn) {
     drawn = key;
     const set = (id: string, features: object[]) => (map.getSource(id) as maplibregl.GeoJSONSource).setData({ type: "FeatureCollection", features } as never);
     circles = together();
     const now = circles.map((x) => stateAt(x, t));
     if (near()) {
-      const upto = (x: Fire) => (reel === null ? x.px : new Set(x.seen.filter((q) => q.t <= t).flatMap((q) => q.px))), px = circles.map(upto);
-      set("edge", circles.map((x, i) => line(outline(px[i]!), x === f)));
+      // on the way to a fire there is no outline yet; it comes when the map lands
+      const shown = flying && reel === 0 ? [] : circles;
+      outlined = true;
+      const upto = (x: Fire) => (reel === null ? x.px : new Set(x.seen.filter((q) => q.t <= t).flatMap((q) => q.px))), px = shown.map(upto);
+      set("edge", shown.map((x, i) => line(outline(px[i]!), x === f)));
       set("sofar", [{ type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: cells(new Set(px.flatMap((q) => [...q]))) } }]);
     }
     const n = now.filter((s) => s.burning).length, read = watch.scans[0].length + watch.scans[1].length;
@@ -560,6 +567,12 @@ const home = () => {
 };
 // crossing between far and close shows at once, not when the flight ends
 map.on("zoom", () => {
+  // out of sight by now; cleared so it is not there for a moment on the way back in
+  if (outlined && map.getZoom() < CLOSE - 0.5) {
+    outlined = false;
+    drawn = "";
+    for (const id of ["edge", "sofar"]) (map.getSource(id) as maplibregl.GeoJSONSource).setData(EMPTY);
+  }
   if (near() !== close) drawFiresSoon(), progress();
   if (!near()) waits.splice(0).forEach((ok) => ok());
 });
