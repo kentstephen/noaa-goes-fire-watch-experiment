@@ -35,7 +35,6 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
     <div class="key"><span>Fire weather forecast</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
-    <div class="sign far"><svg width="46" height="18" fill="none" stroke="#ffe95c" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M3.7 7.2 36 1.7a7.4 7.4 0 1 1 0 14.6L3.7 10.8a1.8 1.8 0 0 1 0-3.6z"/></svg><span>Fire, bigger is hotter</span></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
   </section>
