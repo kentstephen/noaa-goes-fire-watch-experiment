@@ -6,7 +6,8 @@ import { BOX, H, W } from "./wx.worker";
  * drought (Goodrick's modified Fosberg, 0.72 to 2) times the share of the land that can burn (0 to 1). Neither record reaches
  * Canada or Mexico, so there it is 1, the plain fire weather, and drought fades to that past the border.
  */
-export type LandAsk = { id: number; t: number; small: boolean };
+/** `wait` holds the drought reads back until a second message says go (or 6 seconds pass), so the fire card's record, from the same server, comes first. */
+export type LandAsk = { id: number; t: number; small: boolean; wait: boolean } | { go: true };
 export type LandAnswer = { id: number; grid: Uint8Array; errors: string[]; done: boolean };
 /** A byte of the grid is this much. */
 export const UNIT = 2 / 255;
@@ -132,13 +133,15 @@ function burnable(year: number, small: boolean): Promise<Float32Array> {
   return p;
 }
 
+let start = () => {};
 self.onmessage = async (ev: MessageEvent<LandAsk>) => {
-  const { id, t, small } = ev.data, errors: string[] = [];
+  if ("go" in ev.data) return start();
+  const { id, t, small, wait } = ev.data, held = wait ? new Promise<void>((ok) => ((start = ok), setTimeout(ok, 6000))) : Promise.resolve(), errors: string[] = [];
   left.abort();
   const mine = (left = new AbortController());
   const miss = (what: string) => () => (errors.push(what), null);
   // the year before, so a fire on the map has not already changed it
-  const cover = burnable(Math.min(LAST, new Date(t).getUTCFullYear() - 1), small).catch(miss("Land cover did not load.")), dry = drought(t).catch(miss("Drought did not load."));
+  const cover = burnable(Math.min(LAST, new Date(t).getUTCFullYear() - 1), small).catch(miss("Land cover did not load.")), dry = held.then(() => drought(t)).catch(miss("Drought did not load."));
   const post = (grid: Uint8Array, done: boolean) => mine.signal.aborted || (self as unknown as Worker).postMessage({ id, grid, errors, done } satisfies LandAnswer, [grid.buffer]);
   const share = await cover;
   post(together(share, null), false);

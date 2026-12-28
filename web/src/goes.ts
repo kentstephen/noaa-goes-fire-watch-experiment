@@ -58,6 +58,11 @@ export class Watch {
   private busy = [0, 0];
   /** Times of the hourly scans not in yet, by satellite, once they are listed. */
   private open: [Set<number>?, Set<number>?] = [];
+  /** The satellite in charge of the place gone to; the other one waits until its hourly scans are in. */
+  private lead: { sat: number; done: Promise<void> } | null = null;
+  private begun = () => {};
+  /** Done when each satellite has a scan in, so there are fires on the map. */
+  readonly some = new Promise<void>((ok) => (this.begun = ok));
   constructor(readonly from: number, private readonly to: number, private readonly changed: () => void) {}
   stop() {
     this.stopped = true;
@@ -72,8 +77,15 @@ export class Watch {
     const open = this.open[+(lon > SPLIT)];
     return !open || [...open].some((x) => x <= t);
   }
-  /** Scans every so many minutes, the ones nearest `first` before the others. */
-  async load(sat: number, every: number, first: number) {
+  /** Reads the hourly scans of the satellite in charge of a place before anything else; done when they are in, or have failed. */
+  ahead(lon: number, failed: () => void): Promise<void> {
+    const sat = +(lon > SPLIT);
+    if (this.lead?.sat !== sat) this.lead = { sat, done: this.load(sat, 60).catch(failed) };
+    return this.lead.done;
+  }
+  /** Scans every so many minutes, the ones nearest `first` before the others. Without it, spread over the whole stretch, so the
+   * outline is nearly whole after a few. */
+  async load(sat: number, every: number, first?: number) {
     this.busy[sat]!++;
     try {
       await this.pull(sat, every, first);
@@ -82,16 +94,23 @@ export class Watch {
       if (!this.stopped) this.changed();
     }
   }
-  private async pull(sat: number, every: number, first: number) {
+  private async pull(sat: number, every: number, first?: number) {
     const all = await (this.lists[sat] ??= list(sat, this.from, this.to)), slots = new Map<number, { t: number; url: string }>();
     for (const k of all) {
       const s = Math.floor((this.to - k.t) / (every * MIN));
       if (!slots.has(s) || k.t > slots.get(s)!.t) slots.set(s, k);
     }
-    const late = (t: number) => (t > first ? 24 * HOUR + t - first : first - t), todo = [...slots.values()].filter((k) => !this.asked.has(k.url)).sort((a, b) => late(a.t) - late(b.t));
-    if (every === 60) this.open[sat] = new Set(todo.map((k) => k.t));
+    // the last, then every 16th, 8th, 4th, 2nd, and the rest
+    const step = (t: number) => ((s) => (s ? -(s & -s) : -Infinity))(Math.floor((this.to - t) / (every * MIN)));
+    const late = (t: number) => (first === undefined ? step(t) : t > first ? 24 * HOUR + t - first : first - t);
+    const todo = [...slots.values()].filter((k) => !this.asked.has(k.url)).sort((a, b) => (late(a.t) < late(b.t) ? -1 : +(late(a.t) > late(b.t))));
+    // those still being read from an earlier call are waited for too
+    if (every === 60) this.open[sat] = new Set([...(this.open[sat] ?? []), ...todo.map((k) => k.t)]);
     await Promise.all(Array.from({ length: 6 }, async () => {
-      for (let k = todo.shift(); k && !this.stopped; k = todo.shift()) {
+      while (todo.length && !this.stopped) {
+        if (this.lead && this.lead.sat !== sat) await this.lead.done;
+        const k = todo.shift();
+        if (!k || this.stopped) return;
         if (this.asked.has(k.url)) continue;
         this.asked.add(k.url);
         const a = await read(k.url);
@@ -106,6 +125,7 @@ export class Watch {
         this.scans[sat]!.push({ t: k.t, px });
         this.scans[sat]!.sort((p, q) => p.t - q.t);
         this.version++;
+        if (this.scans[0].length && this.scans[1].length) this.begun();
         this.changed();
       }
     }));

@@ -10,6 +10,10 @@ body { color: var(--text); font: 14px/1.45 "Instrument Sans", ui-sans-serif, sys
 #map { position: fixed; inset: 0; }
 /* the map takes the keyboard without a frame around the window */
 #map:focus, #map *:focus, #map *:focus-visible { outline: none; }
+/* an arrow on the map, a pointer on a fire, a hand only while dragging */
+#map canvas { cursor: default !important; }
+#map.over canvas { cursor: pointer !important; }
+#map.drag canvas { cursor: grabbing !important; }
 [hidden] { display: none !important; }
 
 .glass { background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 22px rgba(0, 0, 0, .35); }

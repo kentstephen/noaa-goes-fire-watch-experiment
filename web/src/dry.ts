@@ -1,7 +1,7 @@
 /**
  * How dry a place is against its own normal, from gridMET (University of California Merced): the moisture of large dead
  * logs, worked out daily from weather on a 4 km grid since 1979. It takes weeks to change, so one shower does not swing it.
- * One request reads one place's days since 1991, with the cells around it, about 1.2 MB in 5 to 9 seconds.
+ * One request reads one place's days since 1991, with the cells around it, about 1.2 MB.
  */
 /** One day on the way there, in percent water: what it was, and the average for the date over every other year read. */
 export type Past = { day: number; is: number; mean: number };
@@ -43,14 +43,23 @@ function block(row: number, col: number): Block {
   b.v.catch(() => blocks.includes(b) && blocks.splice(blocks.indexOf(b), 1));
   return b;
 }
+/** The server takes as long as the days it reads, so the years are asked for in parts, side by side: about 2 seconds instead of 9. */
+const PARTS = 4;
 async function pull(b: Block, gone: AbortSignal): Promise<Float32Array> {
-  const n = (await days()) - FROM;
-  const buf = await (await ask(`.dods?${VAR}.${VAR}%5B${FROM}:1:${FROM + n - 1}%5D%5B${b.r0}:1:${b.r1}%5D%5B${b.c0}:1:${b.c1}%5D`, gone)).arrayBuffer();
-  const head = new TextDecoder("latin1").decode(buf.slice(0, 2000)), mark = head.indexOf("Data:\n");
-  if (mark < 0) throw new Error("gridMET sent something else");
-  // two counts, then the values day by day, four bytes each: whole numbers or floats, as the header says
-  const v = new DataView(buf, mark + 14), whole = /U?Int(16|32) dead_fuel/.test(head.slice(0, mark));
-  return Float32Array.from({ length: n * b.n }, (_, i) => ((x) => (x > 3000 || x < 0 ? NaN : x))(whole ? v.getUint32(4 * i) : v.getFloat32(4 * i)));
+  const n = (await days()) - FROM, out = new Float32Array(n * b.n), size = Math.ceil(n / PARTS);
+  await Promise.all(Array.from({ length: PARTS }, async (_, k) => {
+    const a = k * size, z = Math.min(n, a + size);
+    const buf = await (await ask(`.dods?${VAR}.${VAR}%5B${FROM + a}:1:${FROM + z - 1}%5D%5B${b.r0}:1:${b.r1}%5D%5B${b.c0}:1:${b.c1}%5D`, gone)).arrayBuffer();
+    const head = new TextDecoder("latin1").decode(buf.slice(0, 2000)), mark = head.indexOf("Data:\n");
+    if (mark < 0) throw new Error("gridMET sent something else");
+    // two counts, then the values day by day, four bytes each: whole numbers or floats, as the header says
+    const v = new DataView(buf, mark + 14), whole = /U?Int(16|32) dead_fuel/.test(head.slice(0, mark));
+    for (let i = 0; i < (z - a) * b.n; i++) {
+      const x = whole ? v.getUint32(4 * i) : v.getFloat32(4 * i);
+      out[a * b.n + i] = x > 3000 || x < 0 ? NaN : x;
+    }
+  }));
+  return out;
 }
 const spot = (lon: number, lat: number) => {
   const row = Math.round((49.4 - lat) * 24), col = Math.round((lon + 124.76666667) * 24);
@@ -61,10 +70,10 @@ async function series(row: number, col: number): Promise<Float32Array> {
   const b = block(row, col), v = await b.v, at = (row - b.r0) * (b.c1 - b.c0 + 1) + col - b.c0;
   return Float32Array.from({ length: v.length / b.n }, (_, i) => v[i * b.n + at]!);
 }
-/** Asks for a place ahead of time. */
-export function early(lon: number, lat: number) {
+/** Asks for a place ahead of time; done when it is in, or has failed. */
+export function early(lon: number, lat: number): Promise<unknown> {
   const p = spot(lon, lat);
-  if (p) block(p.row, p.col).v.catch(() => {});
+  return p ? block(p.row, p.col).v.catch(() => {}) : Promise.resolve();
 }
 
 const ofYear = (d: Date) => Math.floor((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / DAY);
