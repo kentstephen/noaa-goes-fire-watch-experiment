@@ -35,7 +35,7 @@ document.body.insertAdjacentHTML("beforeend", `
     <div class="name"><h1>Fire watch</h1><a href="https://github.com/kentstephen/noaa-goes-fire-watch-experiment" target="_blank" rel="noopener" title="Code on GitHub" aria-label="Code on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a></div>
     <div class="seg" role="group" aria-label="Day"><button data-now>Today</button>${PAST.map((p, i) => `<button data-past="${i}">${p.name}</button>`).join("")}</div>
     <label class="line"><span class="lab">Any day</span><input type="date" min="2023-01-01"></label>
-    <div class="key"><span>Fire weather forecast</span><i></i><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
+    <div class="key"><span>Fire weather forecast</span><i></i><div class="ends nums"><span>0</span><span>20</span><span>40</span><span>60</span><span>80+</span></div><div class="ends"><span>calm or damp</span><span>dry and windy</span></div></div>
     <p class="fires" role="status"></p>
     <p class="err" role="status"></p>
   </section>
@@ -78,7 +78,7 @@ const ready = new Promise<void>((ok) => map.once("load", () => {
   map.addLayer({ id: "sofar", type: "fill", source: "sofar", minzoom: CLOSE - 0.5, paint: { "fill-color": YELLOW, "fill-opacity": inn(0.16), "fill-antialias": false } }, label);
   map.addLayer({ id: "edge", type: "line", source: "edge", minzoom: CLOSE - 0.5, layout: { "line-join": "round" }, paint: { "line-color": YELLOW, "line-width": ["case", ["get", "main"], 3, 1.4], "line-opacity": inn(1) } }, label);
   // far out: a circle by heat
-  map.addLayer({ id: "circles", type: "circle", source: "circles", maxzoom: CLOSE, paint: { "circle-opacity": 0, "circle-radius": ["get", "r"], "circle-stroke-color": YELLOW, "circle-stroke-width": 1.7, "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, ["+", 0.4, ["*", 0.6, ["get", "on"]]], CLOSE, 0] } });
+  map.addLayer({ id: "circles", type: "circle", source: "circles", maxzoom: CLOSE, paint: { "circle-color": "#ffffff", "circle-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, 0.16, CLOSE, 0], "circle-radius": ["get", "r"], "circle-stroke-color": YELLOW, "circle-stroke-width": 1.7, "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], CLOSE - 0.5, ["+", 0.4, ["*", 0.6, ["get", "on"]]], CLOSE, 0] } });
   ok();
 }));
 

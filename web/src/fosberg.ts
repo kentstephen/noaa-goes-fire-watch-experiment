@@ -4,12 +4,13 @@ import { BOX, H, TOP, W } from "./wx.worker";
  * Fire weather as a picture that moves: each loaded hour is a texture of index values, and the values themselves are mixed
  * between two hours before they are colored, so the map changes smoothly.
  */
-/** Bright violet through magenta to pale pink, brightness rising all the way; yellow is left to the fires. Runs from 0 to 80. */
-export const RAMP = ["#4a2bd0", "#6a35ea", "#9040f0", "#b64ff0", "#d964e4", "#f37fd0", "#ffa0c4", "#ffc6c8"];
-/** How solid it is drawn: every value shows, low ones faintly, full from FULL up. */
-const SOLID = 0.88, FULL = 32;
+/** Brown to light orange, brightness rising all the way. It stops short of cream and yellow, which would hide the fires. Runs from 0 to 80. */
+export const RAMP = ["#8f4c1e", "#a6581d", "#c0671d", "#d97a20", "#ec8d2e", "#f89f42", "#ffb05c", "#ffc282"];
+/** How solid it is drawn: every value shows, faintly up to LOW, then rising to full at FULL. */
+const SOLID = 0.88, LOW = 20, FAINT = 0.42, FULL = 45;
+const solid = (z: number) => (z < LOW ? (FAINT * z) / LOW : Math.min(1, FAINT + ((1 - FAINT) * (z - LOW)) / (FULL - LOW)));
 /** The same colors and fading for the key. */
-export const KEY = `linear-gradient(90deg, ${Array.from({ length: 17 }, (_, i) => `color-mix(in srgb, ${RAMP[Math.min(7, Math.floor((i / 16) * 7) + 1)]} ${Math.round((((i / 16) * 7) % 1 || +(i === 16)) * 100)}%, ${RAMP[Math.floor((i / 16) * 7)]})`).map((c, i) => `color-mix(in srgb, ${c} ${Math.round(Math.min(1, (i * 5) / FULL) * 100)}%, transparent)`).join(", ")})`;
+export const KEY = `linear-gradient(90deg, ${Array.from({ length: 17 }, (_, i) => `color-mix(in srgb, ${RAMP[Math.min(7, Math.floor((i / 16) * 7) + 1)]} ${Math.round((((i / 16) * 7) % 1 || +(i === 16)) * 100)}%, ${RAMP[Math.floor((i / 16) * 7)]})`).map((c, i) => `color-mix(in srgb, ${c} ${Math.round(solid(i * 5) * 100)}%, transparent)`).join(", ")})`;
 export const CORNERS: [[number, number], [number, number], [number, number], [number, number]] = [[BOX.w, BOX.n], [BOX.e, BOX.n], [BOX.e, BOX.s], [BOX.w, BOX.s]];
 
 const VERT = `#version 300 es
@@ -21,7 +22,7 @@ uniform sampler2D a, b; uniform float f; uniform vec3 ramp[8]; in vec2 uv; out v
 void main() {
   float z = mix(texture(a, uv).r, texture(b, uv).r, f) * ${TOP}.;
   float x = clamp(z / 80., 0., 1.) * 7.; int i = int(min(x, 6.));
-  float w = ${SOLID} * clamp(z / ${FULL}., 0., 1.);
+  float w = ${SOLID} * (z < ${LOW}. ? ${FAINT} * z / ${LOW}. : min(1., mix(${FAINT}, 1., (z - ${LOW}.) / ${FULL - LOW}.)));
   o = vec4(mix(ramp[i], ramp[i + 1], x - float(i)) * w, w);
 }`;
 
